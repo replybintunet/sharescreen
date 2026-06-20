@@ -2,11 +2,13 @@ import { z } from "zod";
 
 export const streamConfigSchema = z.object({
   id: z.string(),
-  sourceType: z.enum(["tiktok", "youtube", "camera", "xspace"]).default("tiktok"),
+  sourceType: z.enum(["tiktok", "youtube", "camera", "xspace", "upload"]).default("tiktok"),
   tiktokUsername: z.string().default(""),
   youtubeSourceUrl: z.string().default(""),
   cameraDevice: z.string().default("/dev/video0"),
   xspaceUrl: z.string().default(""),
+  uploadedVideoPath: z.string().default(""),
+  uploadedVideoLoop: z.boolean().default(true),
   youtubeStreamKey: z.string().default(""),
   facebookRtmpUrl: z.string().default(""),
   tiktokStreamKey: z.string().default(""),

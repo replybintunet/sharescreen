@@ -29,6 +29,8 @@ export class MemStorage implements IStorage {
       youtubeSourceUrl: data.youtubeSourceUrl || "",
       cameraDevice: data.cameraDevice || "/dev/video0",
       xspaceUrl: data.xspaceUrl || "",
+      uploadedVideoPath: data.uploadedVideoPath || "",
+      uploadedVideoLoop: data.uploadedVideoLoop ?? true,
       youtubeStreamKey: data.youtubeStreamKey || "",
       facebookRtmpUrl: data.facebookRtmpUrl || "",
       tiktokStreamKey: data.tiktokStreamKey || "",

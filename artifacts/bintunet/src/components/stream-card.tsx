@@ -13,7 +13,7 @@ import {
   Volume2, VolumeX, Monitor, Smartphone, Settings2, Terminal,
   Camera, Info, Wifi, Youtube,
   Link2, Copy, Check, BarChart2, Loader2, Lock, Unlock, ShieldAlert, Tv,
-  Usb, Radio,
+  Usb, Radio, Upload, Film, RefreshCw, X as XIcon, RepeatIcon,
 } from "lucide-react";
 import { SiTiktok, SiX } from "react-icons/si";
 import type { StreamConfig } from "@/types/schema";
@@ -61,6 +61,7 @@ const sourceTypeConfig = {
   youtube: { label: "YouTube", icon: Youtube, color: "text-red-500" },
   camera: { label: "Camera", icon: Camera, color: "text-blue-500" },
   xspace: { label: "X Space", icon: SiX, color: "text-foreground" },
+  upload: { label: "Upload", icon: Film, color: "text-violet-500" },
 };
 
 type CameraMode = "guestroom" | "local" | "rtsp";
@@ -132,8 +133,9 @@ function CameraLinkButton({ streamId }: { streamId: string }) {
 
 function getSourceDisplay(stream: StreamConfig): string {
   if (stream.sourceType === "youtube") return stream.youtubeSourceUrl || "";
-  if (stream.sourceType === "camera") return stream.cameraDevice || "/dev/video0";
+  if (stream.sourceType === "camera") return stream.cameraDevice === "__browser__" ? "Guest Camera" : (stream.cameraDevice || "/dev/video0");
   if (stream.sourceType === "xspace") return stream.xspaceUrl ? "X Space" : "";
+  if (stream.sourceType === "upload") return stream.uploadedVideoPath ? stream.uploadedVideoPath.split("/").pop() || "Uploaded Video" : "";
   return stream.tiktokUsername ? `@${stream.tiktokUsername}` : "";
 }
 
@@ -142,6 +144,7 @@ function canStart(stream: StreamConfig): boolean {
   if (stream.sourceType === "youtube") return !!(stream.youtubeSourceUrl) && hasOutput;
   if (stream.sourceType === "camera") return !!(stream.cameraDevice) && hasOutput;
   if (stream.sourceType === "xspace") return !!(stream.xspaceUrl) && hasOutput;
+  if (stream.sourceType === "upload") return !!(stream.uploadedVideoPath) && hasOutput;
   return !!(stream.tiktokUsername) && hasOutput;
 }
 
@@ -150,23 +153,79 @@ export function StreamCard({
   onStart, onStop, onRestart, onDelete, onUpdate, onToggleMute, onOpenMonitor, index,
   isStarting = false,
 }: StreamCardProps) {
+  const { toast } = useToast();
   const [settingsOpen, setSettingsOpen] = useState(true);
   const [logsOpen, setLogsOpen] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [locked, setLocked] = useState(false);
   const [pendingAction, setPendingAction] = useState<"stop" | "restart" | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraMode>("guestroom");
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadFilename, setUploadFilename] = useState<string>("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
   const isActive = stream.status === "streaming" || stream.status === "reconnecting";
   const config = statusConfig[stream.status];
-  const sourceType = stream.sourceType || "tiktok";
-  const SourceIcon = sourceTypeConfig[sourceType].icon;
+  const sourceType = (stream.sourceType || "tiktok") as keyof typeof sourceTypeConfig;
+  const SourceIcon = sourceTypeConfig[sourceType]?.icon ?? Film;
+
+  const handleVideoUpload = async (file: File) => {
+    setUploadProgress(0);
+    setUploadFilename(file.name);
+    const formData = new FormData();
+    formData.append("video", file);
+    try {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `/api/streams/${stream.id}/upload-video`);
+      xhr.withCredentials = true;
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) setUploadProgress(Math.round((e.loaded / e.total) * 100));
+      };
+      xhr.onload = () => {
+        setUploadProgress(null);
+        if (xhr.status === 200) {
+          const data = JSON.parse(xhr.responseText);
+          onUpdate(stream.id, { uploadedVideoPath: data.path });
+          toast({ title: "Video uploaded", description: `${file.name} is ready to stream.` });
+        } else {
+          const err = JSON.parse(xhr.responseText);
+          toast({ title: "Upload failed", description: err.message, variant: "destructive" });
+        }
+      };
+      xhr.onerror = () => {
+        setUploadProgress(null);
+        toast({ title: "Upload failed", description: "Network error during upload.", variant: "destructive" });
+      };
+      xhr.send(formData);
+    } catch (e: any) {
+      setUploadProgress(null);
+      toast({ title: "Upload failed", description: e.message, variant: "destructive" });
+    }
+  };
+
+  const handleRemoveVideo = async () => {
+    try {
+      await fetch(`/api/streams/${stream.id}/upload-video`, { method: "DELETE", credentials: "include" });
+      onUpdate(stream.id, { uploadedVideoPath: "" });
+      setUploadFilename("");
+      toast({ title: "Video removed" });
+    } catch {
+      toast({ title: "Error removing video", variant: "destructive" });
+    }
+  };
 
   useEffect(() => {
     if (logsOpen && logEndRef.current) {
       logEndRef.current.scrollIntoView({ behavior: "smooth" });
     }
   }, [logs, logsOpen]);
+
+  // Auto-set cameraDevice to __browser__ when guestroom tab is active
+  useEffect(() => {
+    if (sourceType === "camera" && cameraMode === "guestroom" && stream.cameraDevice !== "__browser__" && !isActive) {
+      onUpdate(stream.id, { cameraDevice: "__browser__" });
+    }
+  }, [cameraMode, sourceType]);
 
   const sourceDisplay = getSourceDisplay(stream);
 
@@ -269,11 +328,34 @@ export function StreamCard({
             </CollapsibleTrigger>
             <CollapsibleContent className="pt-3 space-y-4">
 
-              {/* ── Input source selector (2×2 grid) ── */}
+              {/* ── Input source selector (3+2 grid) ── */}
               <div className="space-y-2">
                 <Label className="text-sm">Input Source</Label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(["tiktok", "youtube", "xspace"] as const).map((type) => {
+                    const cfg = sourceTypeConfig[type];
+                    const Icon = cfg.icon;
+                    const selected = sourceType === type;
+                    return (
+                      <button
+                        key={type}
+                        onClick={() => !isActive && onUpdate(stream.id, { sourceType: type })}
+                        disabled={isActive}
+                        data-testid={`button-source-${type}-${stream.id}`}
+                        className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs font-medium transition-all ${
+                          selected
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                        } disabled:opacity-50 disabled:cursor-not-allowed`}
+                      >
+                        <Icon className={`w-4 h-4 shrink-0 ${selected ? "text-primary" : cfg.color}`} />
+                        {cfg.label}
+                      </button>
+                    );
+                  })}
+                </div>
                 <div className="grid grid-cols-2 gap-2">
-                  {(["tiktok", "youtube", "camera", "xspace"] as const).map((type) => {
+                  {(["camera", "upload"] as const).map((type) => {
                     const cfg = sourceTypeConfig[type];
                     const Icon = cfg.icon;
                     const selected = sourceType === type;
@@ -501,6 +583,101 @@ export function StreamCard({
                         </ul>
                       </div>
                     </div>
+                  )}
+                </div>
+              )}
+
+              {/* ── Upload Video source ── */}
+              {sourceType === "upload" && (
+                <div className="space-y-3">
+                  <Label className="text-sm flex items-center gap-1.5">
+                    <Film className="w-3.5 h-3.5 text-violet-500" /> Video File Source
+                  </Label>
+
+                  {/* Drop zone / file picker */}
+                  <div
+                    className={`relative rounded-xl border-2 border-dashed p-5 text-center transition-all cursor-pointer hover:border-violet-500/60 hover:bg-violet-500/5 ${
+                      stream.uploadedVideoPath ? "border-violet-500/40 bg-violet-500/5" : "border-border"
+                    }`}
+                    onClick={() => !isActive && fileInputRef.current?.click()}
+                  >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".mp4,.webm,.mov,.avi,.mkv,.m4v,.ts"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleVideoUpload(file);
+                        e.target.value = "";
+                      }}
+                    />
+
+                    {uploadProgress !== null ? (
+                      <div className="space-y-2">
+                        <Loader2 className="w-8 h-8 text-violet-500 animate-spin mx-auto" />
+                        <p className="text-sm font-medium">{uploadFilename}</p>
+                        <div className="w-full bg-muted rounded-full h-2">
+                          <div
+                            className="bg-violet-500 h-2 rounded-full transition-all"
+                            style={{ width: `${uploadProgress}%` }}
+                          />
+                        </div>
+                        <p className="text-xs text-muted-foreground">{uploadProgress}% uploaded</p>
+                      </div>
+                    ) : stream.uploadedVideoPath ? (
+                      <div className="space-y-2">
+                        <Film className="w-8 h-8 text-violet-500 mx-auto" />
+                        <p className="text-sm font-medium text-foreground truncate max-w-full px-2">
+                          {stream.uploadedVideoPath.split("/").pop()}
+                        </p>
+                        <div className="flex items-center justify-center gap-2 mt-1">
+                          <button
+                            onClick={(e) => { e.stopPropagation(); if (!isActive) fileInputRef.current?.click(); }}
+                            disabled={isActive}
+                            className="flex items-center gap-1 text-xs text-violet-400 hover:text-violet-300 disabled:opacity-40"
+                          >
+                            <RefreshCw className="w-3 h-3" /> Replace
+                          </button>
+                          <span className="text-muted-foreground text-xs">·</span>
+                          <button
+                            onClick={(e) => { e.stopPropagation(); if (!isActive) handleRemoveVideo(); }}
+                            disabled={isActive}
+                            className="flex items-center gap-1 text-xs text-red-400 hover:text-red-300 disabled:opacity-40"
+                          >
+                            <XIcon className="w-3 h-3" /> Remove
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <Upload className="w-8 h-8 text-muted-foreground mx-auto" />
+                        <p className="text-sm font-medium">Click to upload a video</p>
+                        <p className="text-xs text-muted-foreground">MP4, WebM, MOV, MKV — up to 2 GB</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 24/7 Loop toggle */}
+                  <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <RepeatIcon className="w-4 h-4 text-violet-400" />
+                      <div>
+                        <p className="text-xs font-medium">Loop 24/7</p>
+                        <p className="text-[11px] text-muted-foreground">Repeat the video indefinitely</p>
+                      </div>
+                    </div>
+                    <Switch
+                      checked={stream.uploadedVideoLoop !== false}
+                      onCheckedChange={(v) => onUpdate(stream.id, { uploadedVideoLoop: v })}
+                      disabled={isActive}
+                    />
+                  </div>
+
+                  {!stream.uploadedVideoPath && (
+                    <p className="text-xs text-amber-400 flex items-center gap-1">
+                      <Info className="w-3 h-3" /> Upload a video file before starting the stream.
+                    </p>
                   )}
                 </div>
               )}

@@ -181,10 +181,12 @@ let broadcastState: BroadcastState = {
 
 const uploadDir = path.join(process.cwd(), "uploads");
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
-// Purge any leftover break-video files from previous sessions on startup
+// Purge leftover break-video files (prefix "break-") but NOT stream-source videos (prefix "stream-")
 try {
   fs.readdirSync(uploadDir).forEach((f) => {
-    if (f !== ".gitkeep") { try { fs.unlinkSync(path.join(uploadDir, f)); } catch {} }
+    if (f !== ".gitkeep" && f.startsWith("break-")) {
+      try { fs.unlinkSync(path.join(uploadDir, f)); } catch {}
+    }
   });
 } catch {}
 
@@ -200,6 +202,25 @@ const upload = multer({
   limits: { fileSize: 500 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const allowed = [".mp4", ".webm", ".mov", ".avi", ".mkv", ".m4v"];
+    const ext = path.extname(file.originalname).toLowerCase();
+    cb(null, allowed.includes(ext));
+  },
+});
+
+// Separate multer config for stream-source video uploads (preserved across restarts)
+const streamVideoStorage = multer.diskStorage({
+  destination: uploadDir,
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const safeName = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
+    cb(null, `stream-${Date.now()}-${safeName}${ext}`);
+  },
+});
+const uploadStreamVideo = multer({
+  storage: streamVideoStorage,
+  limits: { fileSize: 2 * 1024 * 1024 * 1024 }, // 2 GB
+  fileFilter: (_req, file, cb) => {
+    const allowed = [".mp4", ".webm", ".mov", ".avi", ".mkv", ".m4v", ".ts"];
     const ext = path.extname(file.originalname).toLowerCase();
     cb(null, allowed.includes(ext));
   },
@@ -401,6 +422,52 @@ export async function registerBintunetRoutes(
       } catch (e: any) {
         res.status(400).json({ message: e.message });
       }
+    }
+  );
+
+  // ── Upload a video file as the stream source ──────────────────────────────
+  app.post(
+    "/api/streams/:id/upload-video",
+    requireAuth,
+    uploadStreamVideo.single("video"),
+    (req: Request, res: Response): void => {
+      const id = String(req.params.id);
+      const stream = storage.getStream(id);
+      if (!stream) {
+        res.status(404).json({ message: "Stream not found" });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ message: "No video file received or unsupported format (mp4, webm, mov, avi, mkv, m4v, ts)." });
+        return;
+      }
+      // Delete old stream video for this stream if one exists and is different
+      if (stream.uploadedVideoPath && stream.uploadedVideoPath !== req.file.path) {
+        try { if (fs.existsSync(stream.uploadedVideoPath)) fs.unlinkSync(stream.uploadedVideoPath); } catch {}
+      }
+      storage.updateStream(id, { uploadedVideoPath: req.file.path });
+      res.json({
+        success: true,
+        path: req.file.path,
+        filename: req.file.originalname,
+        size: req.file.size,
+      });
+    }
+  );
+
+  // Delete uploaded stream video
+  app.delete(
+    "/api/streams/:id/upload-video",
+    requireAuth,
+    (req: Request, res: Response): void => {
+      const id = String(req.params.id);
+      const stream = storage.getStream(id);
+      if (!stream) { res.status(404).json({ message: "Stream not found" }); return; }
+      if (stream.uploadedVideoPath) {
+        try { if (fs.existsSync(stream.uploadedVideoPath)) fs.unlinkSync(stream.uploadedVideoPath); } catch {}
+        storage.updateStream(id, { uploadedVideoPath: "" });
+      }
+      res.json({ success: true });
     }
   );
 

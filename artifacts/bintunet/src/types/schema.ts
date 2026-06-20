@@ -1,10 +1,12 @@
 export type StreamConfig = {
   id: string;
-  sourceType: "tiktok" | "youtube" | "camera" | "xspace";
+  sourceType: "tiktok" | "youtube" | "camera" | "xspace" | "upload";
   tiktokUsername: string;
   youtubeSourceUrl: string;
   cameraDevice: string;
   xspaceUrl: string;
+  uploadedVideoPath: string;
+  uploadedVideoLoop: boolean;
   youtubeStreamKey: string;
   facebookRtmpUrl: string;
   tiktokStreamKey: string;

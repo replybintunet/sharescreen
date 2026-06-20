@@ -394,6 +394,8 @@ function buildFFmpegArgs(
   // audio track (which is the majority of IP/RTSP cameras).
   const isBrowserCamera = sourceType === "camera" && inputUrl === "__browser__";
   const isLocalCamera = !isBrowserCamera && sourceType === "camera";
+  const isUpload = sourceType === "upload";
+  const shouldLoop = isUpload && (stream.uploadedVideoLoop !== false);
 
   // -stats forces frame=... progress output even with -loglevel warning.
   // FFmpeg 7 silently suppresses progress when loglevel < info unless -stats is explicit.
@@ -464,6 +466,17 @@ function buildFFmpegArgs(
       "-rw_timeout", "10000000",
       "-thread_queue_size", "4096",
       "-fflags", "+genpts+discardcorrupt",
+      "-i", inputUrl,
+    );
+  } else if (isUpload) {
+    // Uploaded video file — loop indefinitely with -stream_loop -1 for 24/7 play.
+    // -re reads at native framerate so FFmpeg doesn't race ahead of real-time.
+    const loopArgs = shouldLoop ? ["-stream_loop", "-1"] : [];
+    args.push(
+      ...loopArgs,
+      "-re",
+      "-thread_queue_size", "4096",
+      "-fflags", "+genpts",
       "-i", inputUrl,
     );
   } else {
@@ -690,12 +703,22 @@ function buildFFmpegArgs(
 async function resolveInputUrl(
   stream: StreamConfig,
   forceRefresh = false,
-): Promise<{ url: string; sourceType: "tiktok" | "youtube" | "camera" }> {
+): Promise<{ url: string; sourceType: "tiktok" | "youtube" | "camera" | "upload" }> {
   const sourceType = stream.sourceType || "tiktok";
 
+  if (sourceType === "upload") {
+    const filePath = stream.uploadedVideoPath || "";
+    if (!filePath) throw new Error("No video file uploaded. Please upload a video file first.");
+    const fs = await import("fs");
+    if (!fs.existsSync(filePath)) throw new Error(`Uploaded video file not found: ${filePath}`);
+    return { url: filePath, sourceType: "upload" };
+  }
+
   if (sourceType === "camera") {
-    // Browser camera mode — WebSocket sends video data directly to FFmpeg stdin
-    if (browserCameraStreams.has(stream.id)) {
+    // Browser camera mode — WebSocket sends video data directly to FFmpeg stdin.
+    // Also handle cameraDevice === "__browser__" so guestroom mode works even
+    // before the guest connects (FFmpeg waits on pipe:0 for WebM data).
+    if (browserCameraStreams.has(stream.id) || stream.cameraDevice === "__browser__") {
       return { url: "__browser__", sourceType: "camera" };
     }
     const device = stream.cameraDevice || "/dev/video0";
@@ -1005,6 +1028,8 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
     throw new Error("Camera device path is required (or use the browser camera link)");
   if (sourceType === "xspace" && !stream.xspaceUrl)
     throw new Error("X Space URL is required");
+  if (sourceType === "upload" && !stream.uploadedVideoPath)
+    throw new Error("No video file uploaded. Upload a video file before starting the stream.");
   if (!stream.youtubeStreamKey && !stream.facebookRtmpUrl && !stream.tiktokStreamKey)
     throw new Error("At least one output (YouTube, Facebook, or TikTok) is required");
 
@@ -1023,8 +1048,11 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
       sendLog(streamId, `Connecting to YouTube live via streamlink: ${stream.youtubeSourceUrl}...`);
     } else if (sourceType === "xspace") {
       sendLog(streamId, `Extracting X Space audio: ${stream.xspaceUrl}...`);
-    } else if (browserCameraStreams.has(streamId)) {
-      sendLog(streamId, `Source: Browser Camera (waiting for WebSocket stream)`);
+    } else if (sourceType === "upload") {
+      const loopLabel = stream.uploadedVideoLoop !== false ? "looping 24/7" : "single play";
+      sendLog(streamId, `Source: Uploaded video (${loopLabel}) → ${path.basename(stream.uploadedVideoPath || "")}`);
+    } else if (browserCameraStreams.has(streamId) || stream.cameraDevice === "__browser__") {
+      sendLog(streamId, `Source: Browser Camera (waiting for WebSocket stream from guest)`);
     } else {
       sendLog(streamId, `Using camera device: ${stream.cameraDevice}`);
     }
@@ -1202,7 +1230,7 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
             // YouTube uses streamlink pipe — streamlink manages URL rotation
             // internally, so no FFmpeg restart is needed. Only TikTok needs
             // the proactive pre-fetch (its HLS URLs expire after ~10-15 min).
-            if (sourceType !== "camera" && sourceType !== "youtube") {
+            if (sourceType !== "camera" && sourceType !== "youtube" && sourceType !== "upload") {
               const schedulePrefetch = (intervalMs: number) => {
                 const timer = setTimeout(async () => {
                   const currentProc = activeStreams.get(streamId);
