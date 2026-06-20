@@ -1283,16 +1283,49 @@ export default function BroadcastPage() {
       fontFamily: "'Inter', 'Helvetica Neue', Arial, sans-serif",
       overflow: "hidden",
     }}>
-      {/* BG gradient — fills the frame when activated from the BG tab */}
+      {/* BG gradient — multi-blob atmosphere overlay, visible on any video */}
       {state?.bgGradientActive && !state.breakActive && (
-        <div style={{
-          position: "fixed", inset: 0,
-          background: `linear-gradient(135deg, ${state.bgGradient1}, ${state.bgGradient2})`,
-          opacity: state.bgGradientOpacity ?? 1,
-          transition: "opacity 0.4s ease",
-          zIndex: 0,
-          pointerEvents: "none",
-        }} />
+        <>
+          {/* Primary blob — top-left */}
+          <div style={{
+            position: "fixed",
+            top: "-20%", left: "-15%",
+            width: "70%", height: "70%",
+            borderRadius: "50%",
+            background: state.bgGradient1,
+            opacity: (state.bgGradientOpacity ?? 0.45) * 0.72,
+            filter: "blur(80px)",
+            transition: "opacity 0.4s ease",
+            zIndex: 0,
+            pointerEvents: "none",
+          }} />
+          {/* Secondary blob — bottom-right */}
+          <div style={{
+            position: "fixed",
+            bottom: "-20%", right: "-15%",
+            width: "72%", height: "72%",
+            borderRadius: "50%",
+            background: state.bgGradient2,
+            opacity: (state.bgGradientOpacity ?? 0.45) * 0.6,
+            filter: "blur(80px)",
+            transition: "opacity 0.4s ease",
+            zIndex: 0,
+            pointerEvents: "none",
+          }} />
+          {/* Accent blob — centre */}
+          <div style={{
+            position: "fixed",
+            top: "20%", left: "25%",
+            width: "50%", height: "56%",
+            borderRadius: "50%",
+            background: `color-mix(in srgb, ${state.bgGradient1} 50%, ${state.bgGradient2})`,
+            opacity: (state.bgGradientOpacity ?? 0.45) * 0.32,
+            filter: "blur(80px)",
+            transition: "opacity 0.4s ease",
+            zIndex: 0,
+            pointerEvents: "none",
+          }} />
+        </>
       )}
 
       {/* Show idle screen only when no overlays are active and no chat yet */}

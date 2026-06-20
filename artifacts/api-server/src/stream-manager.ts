@@ -577,15 +577,20 @@ function buildFFmpegArgs(
     ].join(";");
   }
 
-  // Live source is always letterboxed — no cropping, transparent bars let gradient show through.
+  // Scale source to fill the output frame (zoom+crop), so portrait sources
+  // fill left/right and no black bars appear on either axis.
   // Break video is handled via breakVideoOverrides — it replaces input 0 on a fast restart.
-  const videoSrcFilter = `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=decrease,format=yuva420p,pad=${scaleW}:${scaleH}:(ow-iw)/2:(oh-ih)/2:color=black@0.0,setsar=1[_src]`;
+  const videoSrcFilter = `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=increase,crop=${scaleW}:${scaleH},setsar=1[_src]`;
 
   const filterGraph = [
     videoSrcFilter,
+    // Gradient pipe: semi-transparent blobs rendered over the video.
+    // Composited ON TOP of the video so it is visible on any source (not just in bars).
     `[3:v]format=rgba,scale=${scaleW}:${scaleH}[_bg]`,
-    `[1:v][_bg]overlay=0:0:format=auto[_base]`,
-    `[_base][_src]overlay=0:0:eof_action=pass[_composed]`,
+    // Black lavfi fallback beneath video (handles brief source drop-out).
+    `[1:v][_src]overlay=0:0:format=auto:eof_action=pass[_base]`,
+    // Gradient blobs on top of video — format=auto preserves rgba alpha for correct blending.
+    `[_base][_bg]overlay=0:0:format=auto:eof_action=repeat[_composed]`,
     `[4:v]scale=${scaleW}:${scaleH}[_ui]`,
     `[_composed][_ui]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[_final]`,
     audioFilter,

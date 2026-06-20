@@ -652,9 +652,9 @@ export class OverlayRenderer {
     const gA = Math.round((g1 + g2) / 2);
     const bA = Math.round((b1 + b2) / 2);
 
-    // ── Dark violet base canvas (matches FFmpeg: color=c=0x040010) ──────────
-    ctx.fillStyle = "#040010";
-    ctx.fillRect(0, 0, W, H);
+    // No opaque base fill — gradient is composited ON TOP of the live video
+    // as a semi-transparent atmosphere layer.  Blobs fade from the centre
+    // outward so the video content remains legible underneath.
 
     // ── Primary colour blob — top-left (matches purple glow drawbox + gblur) ─
     const grad1 = ctx.createRadialGradient(

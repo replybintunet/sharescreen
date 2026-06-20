@@ -709,7 +709,7 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
     superChatMessages: [],
     guestNameActive: false, guestName: "Guest Name", guestTitle: "Title / Channel", guestStyle: "Classic",
     guestPosition: { x: 2, y: 78 }, mobileGuestPosition: { x: 2, y: 78 },
-    bgGradientActive: false, bgGradient1: "#0f0c29", bgGradient2: "#302b63", bgGradientOpacity: 1.0,
+    bgGradientActive: false, bgGradient1: "#6d28d9", bgGradient2: "#0891b2", bgGradientOpacity: 0.45,
     mobileStatsPosition: { x: 2, y: 2 },
     mobileSubsPosition: { x: 60, y: 2 },
     mobileChatBurnPosition: { x: 2, y: 55 },
