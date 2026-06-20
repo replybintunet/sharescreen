@@ -238,25 +238,70 @@ export async function getYouTubeVideoDirectUrl(input: string): Promise<string> {
   });
 }
 
-export async function getYouTubeStreamUrl(input: string): Promise<string> {
-  let url = input.trim();
-  if (!url.startsWith("http")) {
-    if (url.startsWith("@")) {
-      url = `https://www.youtube.com/${url}/live`;
-    } else if (/^[a-zA-Z0-9_-]{11}$/.test(url)) {
-      url = `https://www.youtube.com/watch?v=${url}`;
-    } else {
-      url = `https://www.youtube.com/@${url}/live`;
-    }
-  }
+/** Normalise any YouTube channel/video input to a full HTTPS URL */
+function normaliseYouTubeUrl(input: string): string {
+  const url = input.trim();
+  if (url.startsWith("http")) return url;
+  if (url.startsWith("@")) return `https://www.youtube.com/${url}/live`;
+  if (/^[a-zA-Z0-9_-]{11}$/.test(url)) return `https://www.youtube.com/watch?v=${url}`;
+  return `https://www.youtube.com/@${url}/live`;
+}
 
-  // ios bypasses bot-detection best in 2025 without cookies.
-  // mweb and android are reliable fallbacks.
-  // With cookies, the full web client stack is also available.
-  const playerClients = getCookiesConfigured()
-    ? "ios,mweb,web_creator,android,web"
-    : "ios,mweb,android";
+/**
+ * Attempt 1 — streamlink.
+ * Confirmed working in June 2025 even for channels that block yt-dlp's ios client.
+ * Returns the raw HLS playlist URL (manifest.googlevideo.com/…/index.m3u8).
+ */
+function streamlinkGetYouTubeUrl(pageUrl: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn("streamlink", [
+      "--stream-url",
+      "--http-timeout", "20",
+      "--http-header", "User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "--http-header", "Accept-Language=en-US,en;q=0.9",
+      pageUrl,
+      "best",
+    ]);
 
+    let stdout = "";
+    let stderr = "";
+    proc.stdout?.on("data", (d: Buffer) => { stdout += d.toString(); });
+    proc.stderr?.on("data", (d: Buffer) => { stderr += d.toString(); });
+
+    const timer = setTimeout(() => {
+      try { proc.kill("SIGKILL"); } catch {}
+      reject(new Error("TIMEOUT"));
+    }, 35_000);
+
+    proc.on("close", (code) => {
+      clearTimeout(timer);
+      const url = stdout.trim().split("\n").find((l) => l.startsWith("http"));
+      if (code === 0 && url) {
+        resolve(url);
+      } else {
+        const errText = stderr.trim();
+        const lower = errText.toLowerCase();
+        if (lower.includes("no playable streams") || lower.includes("no streams")) {
+          reject(new Error("NOT_LIVE"));
+        } else {
+          reject(new Error(errText ? `streamlink: ${errText.slice(0, 300)}` : "STREAMLINK_FAIL"));
+        }
+      }
+    });
+
+    proc.on("error", (err: NodeJS.ErrnoException) => {
+      clearTimeout(timer);
+      reject(new Error(err.code === "ENOENT" ? "ENOENT_STREAMLINK" : `spawn: ${err.message}`));
+    });
+  });
+}
+
+/**
+ * Attempt 2 — yt-dlp with a specific player_client.
+ * mweb is confirmed to work in June 2025 without cookies.
+ * ios is tried last since it started getting bot-blocked for some channels.
+ */
+function ytdlpGetYouTubeLiveUrl(pageUrl: string, playerClient: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const proc = spawn("yt-dlp", [
       "--no-playlist",
@@ -265,48 +310,86 @@ export async function getYouTubeStreamUrl(input: string): Promise<string> {
       "--get-url",
       "--no-check-certificate",
       "--socket-timeout", "15",
-      "--extractor-args", `youtube:player_client=${playerClients};formats=missing_pot`,
+      "--extractor-args", `youtube:player_client=${playerClient};formats=missing_pot`,
       "--add-header", "Accept-Language:en-US,en;q=0.9",
       ...getCookiesArgs(),
-      url,
+      pageUrl,
     ]);
 
     let stdout = "";
     let stderr = "";
-
     proc.stdout?.on("data", (d: Buffer) => { stdout += d.toString(); });
     proc.stderr?.on("data", (d: Buffer) => { stderr += d.toString(); });
 
     const timer = setTimeout(() => {
       try { proc.kill("SIGKILL"); } catch {}
-      reject(new Error("Timeout fetching YouTube URL (30s). Is the channel live/accessible?"));
-    }, 30000);
+      reject(new Error("TIMEOUT"));
+    }, 30_000);
 
     proc.on("close", (code) => {
       clearTimeout(timer);
       const lines = stdout.trim().split("\n").filter((l) => l.startsWith("http"));
-      const streamUrl = lines[0];
-      if (code === 0 && streamUrl) {
-        resolve(streamUrl);
+      if (code === 0 && lines[0]) {
+        resolve(lines[0]);
       } else {
         reject(new Error(humaniseYtdlpError(
           stderr.trim(),
-          "Could not get YouTube stream URL. Is the channel live and accessible?",
+          `yt-dlp (${playerClient}): Could not get YouTube stream URL.`,
         )));
       }
     });
 
     proc.on("error", (err: NodeJS.ErrnoException) => {
       clearTimeout(timer);
-      if (err.code === "ENOENT") {
-        reject(new Error(
-          "yt-dlp is not installed.\n" +
-          "Install it with:  pip install yt-dlp\n" +
-          "Or on Linux:  sudo apt install yt-dlp"
-        ));
-      } else {
-        reject(err);
-      }
+      reject(new Error(err.code === "ENOENT"
+        ? "yt-dlp is not installed. Install with: pip install yt-dlp"
+        : `spawn: ${err.message}`
+      ));
     });
   });
+}
+
+/**
+ * Main YouTube live URL resolver.
+ * 3-tier fallback chain (fastest/most-reliable first):
+ *   1. streamlink          — no bot detection, confirmed working June 2025
+ *   2. yt-dlp mweb client  — confirmed working, slight PO Token warning but functional
+ *   3. yt-dlp ios+android  — original behaviour, kept as last resort / cookie path
+ */
+export async function getYouTubeStreamUrl(input: string): Promise<string> {
+  const pageUrl = normaliseYouTubeUrl(input);
+
+  // ── Attempt 1: streamlink ─────────────────────────────────────────────────
+  try {
+    const url = await streamlinkGetYouTubeUrl(pageUrl);
+    return url;
+  } catch (e: any) {
+    const msg: string = e.message || "";
+    if (msg === "NOT_LIVE") {
+      throw new Error(`The YouTube channel does not appear to be live right now. Double-check the username/URL and try again.`);
+    }
+    // ENOENT_STREAMLINK or other failure — fall through silently to yt-dlp
+  }
+
+  // ── Attempt 2: yt-dlp mweb (confirmed working without cookies) ────────────
+  try {
+    return await ytdlpGetYouTubeLiveUrl(pageUrl, "mweb");
+  } catch (e: any) {
+    const msg: string = e.message || "";
+    if (msg === COOKIES_HINT || msg.includes("not live")) {
+      throw new Error(msg); // surface sign-in / not-live immediately
+    }
+    // other failure — fall through to ios client
+  }
+
+  // ── Attempt 3: yt-dlp ios + android (original behaviour) ─────────────────
+  const clientList = getCookiesConfigured()
+    ? "ios,mweb,web_creator,android,web"
+    : "ios,mweb,android";
+
+  try {
+    return await ytdlpGetYouTubeLiveUrl(pageUrl, clientList);
+  } catch (e: any) {
+    throw new Error(e.message || "Could not get YouTube stream URL. Is the channel live and accessible?");
+  }
 }
