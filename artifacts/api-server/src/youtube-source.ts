@@ -239,7 +239,7 @@ export async function getYouTubeVideoDirectUrl(input: string): Promise<string> {
 }
 
 /** Normalise any YouTube channel/video input to a full HTTPS URL */
-function normaliseYouTubeUrl(input: string): string {
+export function normaliseYouTubeUrl(input: string): string {
   const url = input.trim();
   if (url.startsWith("http")) return url;
   if (url.startsWith("@")) return `https://www.youtube.com/${url}/live`;

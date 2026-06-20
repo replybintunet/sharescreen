@@ -2,7 +2,7 @@ import { ChildProcess, spawn, exec } from "child_process";
 import { storage } from "./storage";
 import { logger } from "./lib/logger";
 import { getTikTokStreamUrl } from "./tiktok-extractor";
-import { getYouTubeStreamUrl, getYouTubeVideoDirectUrl, downloadYouTubeVideoToTemp, clearYtDownloadCache, getYouTubeFFmpegCookieHeader } from "./youtube-source";
+import { getYouTubeStreamUrl, getYouTubeVideoDirectUrl, downloadYouTubeVideoToTemp, clearYtDownloadCache, normaliseYouTubeUrl } from "./youtube-source";
 import type { WebSocket } from "ws";
 import type { StreamConfig } from "./schema";
 import { OverlayRenderer, defaultOverlayState, type OverlayState } from "./overlay-renderer";
@@ -165,6 +165,7 @@ interface StreamProcess {
   stallWatchdog?: NodeJS.Timeout;
   statsInterval?: NodeJS.Timeout; // polls CPU+RAM for the FFmpeg PID every 3s
   prefetchTimer?: NodeJS.Timeout; // fires before URL expires — pre-fetches a fresh URL, then seamlessly restarts
+  ytSourceProcess?: ChildProcess; // streamlink process piped to FFmpeg stdin for YouTube source
   inputUrl?: string;
   sourceType?: string;
   urlExpired?: boolean;
@@ -437,32 +438,13 @@ function buildFFmpegArgs(
       }
     }
   } else if (sourceType === "youtube") {
-    // Build browser-like headers for YouTube CDN. Without these, CDN returns 429.
-    // If cookies.txt is uploaded, the Cookie header is appended — this removes
-    // 429 entirely for channels that require login or session context.
-    const cookieHeader = getYouTubeFFmpegCookieHeader();
-    const youtubeHeaders = [
-      "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n",
-      "Accept: */*\r\n",
-      "Accept-Language: en-US,en;q=0.9\r\n",
-      "Referer: https://www.youtube.com/\r\n",
-      "Origin: https://www.youtube.com\r\n",
-      cookieHeader,
-    ].join("");
-
+    // Streamlink pipes the YouTube live stream directly into FFmpeg stdin.
+    // FFmpeg never touches YouTube CDN — zero 429s, zero URL expiry issues.
+    // The streamlink process is launched after FFmpeg is spawned (see below).
     args.push(
-      "-reconnect", "1",
-      "-reconnect_streamed", "1",
-      "-reconnect_on_network_error", "1",
-      "-reconnect_at_eof", "1",
-      "-reconnect_delay_max", "8",
-      "-rw_timeout", "15000000",
       "-thread_queue_size", "4096",
-      // genpts: regenerate timestamps on reconnect so PTS discontinuities
-      // don't stall the filter graph and cause a visible cut.
       "-fflags", "+genpts+discardcorrupt",
-      "-headers", youtubeHeaders,
-      "-i", inputUrl,
+      "-i", "pipe:0",
     );
   } else {
     // TikTok HLS
@@ -692,9 +674,10 @@ async function resolveInputUrl(
   if (sourceType === "youtube") {
     const input = stream.youtubeSourceUrl || "";
     if (!input) throw new Error("YouTube username/URL is required");
-    const url = await getYouTubeStreamUrl(input);
-    urlCache.set(stream.id, { url, sourceType, resolvedAt: Date.now() });
-    return { url, sourceType: "youtube" };
+    // Streamlink pipes video directly to FFmpeg stdin — CDN URL resolution
+    // is not needed. Return the normalised page URL so startStream can pass
+    // it to streamlink. No cache needed (streamlink owns the session).
+    return { url: normaliseYouTubeUrl(input), sourceType: "youtube" };
   }
 
   if (!stream.tiktokUsername) throw new Error("TikTok username is required");
@@ -913,6 +896,10 @@ function cleanupStreamProc(streamId: string, proc: StreamProcess) {
   if (proc.stallWatchdog) clearInterval(proc.stallWatchdog);
   if (proc.statsInterval) clearInterval(proc.statsInterval);
   if (proc.prefetchTimer) clearTimeout(proc.prefetchTimer);
+  if (proc.ytSourceProcess) {
+    try { proc.ytSourceProcess.kill("SIGKILL"); } catch {}
+    proc.ytSourceProcess = undefined;
+  }
   proc.bgRenderer?.stop();
   proc.uiRenderer?.stop();
   if (proc.micPipe) {
@@ -956,7 +943,7 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
     if (sourceType === "tiktok") {
       sendLog(streamId, `Fetching TikTok live stream for @${stream.tiktokUsername}...`);
     } else if (sourceType === "youtube") {
-      sendLog(streamId, `Fetching YouTube stream URL for: ${stream.youtubeSourceUrl}...`);
+      sendLog(streamId, `Connecting to YouTube live via streamlink: ${stream.youtubeSourceUrl}...`);
     } else if (browserCameraStreams.has(streamId)) {
       sendLog(streamId, `Source: Browser Camera (waiting for WebSocket stream)`);
     } else {
@@ -977,7 +964,7 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
       const inputType = inputUrl.includes(".m3u8") ? "HLS" : "FLV";
       sendLog(streamId, `Using ${inputType} stream input`);
     } else if (sourceType === "youtube") {
-      sendLog(streamId, `YouTube stream URL resolved`);
+      sendLog(streamId, `YouTube ready — streamlink will pipe live data to FFmpeg (no CDN 429)`);
     }
 
     const outputs: string[] = [];
@@ -993,7 +980,7 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
     const ffmpegArgs = buildFFmpegArgs(stream, inputUrl, outputs, resolvedType);
     sendLog(streamId, `Launching FFmpeg (1s GOP, 5s RTMP timeout, stall watchdog active)...`);
 
-    // stdio[0] = stdin (pipe:0) — used for browser camera WebM stream
+    // stdio[0] = stdin (pipe:0) — browser camera WebM *or* YouTube streamlink pipe
     // stdio[3] = pipe:3 — background gradient RGBA
     // stdio[4] = pipe:4 — UI overlay RGBA
     // stdio[5] = pipe:5 — browser mic PCM16 mono 44100 Hz
@@ -1001,6 +988,51 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
       stdio: ["pipe", "pipe", "pipe", "pipe", "pipe", "pipe", "pipe"],
       env: { ...process.env },
     });
+
+    // ── YouTube source: launch streamlink and pipe to FFmpeg stdin ─────────────
+    // Streamlink owns the YouTube CDN session (browser-like headers, cookie jar,
+    // automatic HLS segment retry). FFmpeg reads raw MPEG-TS from stdin — it never
+    // makes a single HTTP request to YouTube, so 429 is impossible.
+    let ytSourceProcess: ChildProcess | undefined;
+    if (resolvedType === "youtube") {
+      const ytPageUrl = inputUrl; // already normalised by resolveInputUrl
+      const ytSrc = spawn("streamlink", [
+        "--stdout",
+        "--loglevel", "info",
+        "--http-header", "User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "--http-header", "Accept-Language=en-US,en;q=0.9",
+        "--http-timeout", "30",
+        "--retry-streams", "10",
+        "--retry-max", "10",
+        ytPageUrl,
+        "best",
+      ]);
+
+      // Pipe streamlink stdout → FFmpeg stdin
+      ytSrc.stdout?.pipe(ffmpegProc.stdin!);
+      // Suppress EPIPE when FFmpeg closes stdin on restart
+      ffmpegProc.stdin?.on("error", () => {});
+
+      ytSrc.stderr?.on("data", (d: Buffer) => {
+        const msg = d.toString().trim();
+        for (const line of msg.split("\n")) {
+          const t = line.trim();
+          if (t) sendLog(streamId, `[yt-src] ${t.slice(0, 200)}`);
+        }
+      });
+
+      ytSrc.on("exit", (code, signal) => {
+        if (signal !== "SIGKILL") {
+          sendLog(streamId, `[yt-src] Streamlink exited (code ${code}) — stall watchdog will reconnect`);
+        }
+      });
+
+      ytSrc.on("error", (err) => {
+        sendLog(streamId, `[yt-src] Error: ${err.message}`);
+      });
+
+      ytSourceProcess = ytSrc;
+    }
 
     const isVertical = stream.ratio === "mobile";
     const isHDQuality = stream.quality === "best" || stream.quality === "720p";
@@ -1084,7 +1116,10 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
             // YouTube/Facebook platform buffer (~10-30 s).
             // This eliminates the 50-60 s black-screen gap that used to happen
             // when TikTok URLs expired mid-stream.
-            if (sourceType !== "camera") {
+            // YouTube uses streamlink pipe — streamlink manages URL rotation
+            // internally, so no FFmpeg restart is needed. Only TikTok needs
+            // the proactive pre-fetch (its HLS URLs expire after ~10-15 min).
+            if (sourceType !== "camera" && sourceType !== "youtube") {
               const schedulePrefetch = (intervalMs: number) => {
                 const timer = setTimeout(async () => {
                   const currentProc = activeStreams.get(streamId);
@@ -1306,6 +1341,8 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
       watchdog,
       statsInterval,
       // prefetchTimer is set later inside the gotFrames block (after ffmpegProc is running)
+      // ytSourceProcess is set below for YouTube source
+      ytSourceProcess,
       inputUrl,
       sourceType,
     });
