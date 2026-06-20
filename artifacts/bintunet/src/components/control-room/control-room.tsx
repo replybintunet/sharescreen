@@ -765,18 +765,20 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
     setScreenConnecting(true);
     try {
       if (typeof navigator.mediaDevices?.getDisplayMedia !== "function") {
-        throw Object.assign(new Error("Screen capture is not available here. Open the app in a new browser tab (not inside an iframe or preview pane) and try again."), { name: "NotSupportedError" });
+        throw Object.assign(
+          new Error("Screen capture is not available here. Open the app in a new browser tab and try again."),
+          { name: "NotSupportedError" }
+        );
       }
       const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { displaySurface: "monitor" } as MediaTrackConstraints,
+        video: { displaySurface: "monitor", frameRate: 15 } as MediaTrackConstraints,
         audio: false,
-        // @ts-ignore — Chrome-only hint to pre-select the full screen
+        // @ts-ignore — Chrome hint to pre-select Entire Screen
         preferCurrentTab: false,
         selfBrowserSurface: "exclude",
       });
       screenStreamRef.current = stream;
 
-      // Build a canvas to grab JPEG frames
       const canvas = document.createElement("canvas");
       screenCanvasRef.current = canvas;
       const video = document.createElement("video");
@@ -799,24 +801,30 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
           if (msg.type === "screen_auth_ok") {
             setScreenConnecting(false);
             setScreenActive(true);
-            // 5 fps capture loop
+            // Auto-enable burn-in on stream
+            update({ screenShareActive: true });
+            // 10 fps capture loop
             screenTimerRef.current = setInterval(() => {
               if (!video.videoWidth) return;
               canvas.width = video.videoWidth;
               canvas.height = video.videoHeight;
-              const ctx = canvas.getContext("2d");
-              if (!ctx) return;
-              ctx.drawImage(video, 0, 0);
+              const ctx2d = canvas.getContext("2d");
+              if (!ctx2d) return;
+              ctx2d.drawImage(video, 0, 0);
               canvas.toBlob((blob) => {
                 if (!blob || ws.readyState !== WebSocket.OPEN) return;
                 blob.arrayBuffer().then((ab) => ws.send(ab));
-                // tiny preview URL
                 const url = URL.createObjectURL(blob);
                 setScreenPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return url; });
-              }, "image/jpeg", 0.5);
-            }, 200);
+              }, "image/jpeg", 0.75);
+            }, 100);
           }
         } catch {}
+      };
+
+      ws.onerror = () => {
+        setScreenError("WebSocket connection failed. Make sure the API server is running.");
+        setScreenConnecting(false);
       };
 
       ws.onclose = () => {
@@ -825,18 +833,18 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
         if (screenTimerRef.current) clearInterval(screenTimerRef.current);
       };
 
-      // If user stops screen share from browser UI
+      // Auto-stop when user ends share from browser UI
       stream.getVideoTracks()[0].onended = () => stopScreenShare();
 
     } catch (e: any) {
       const msg =
-        e?.name === "NotAllowedError" ? "Screen share permission denied." :
+        e?.name === "NotAllowedError" ? "Permission denied — click Allow when the browser asks." :
         e?.name === "NotSupportedError" ? e.message :
         `Error: ${e?.message ?? e}`;
       setScreenError(msg);
       setScreenConnecting(false);
     }
-  }, []);
+  }, [update]);
 
   const stopScreenShare = useCallback(() => {
     if (screenTimerRef.current) clearInterval(screenTimerRef.current);
@@ -847,7 +855,9 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
     setScreenActive(false);
     setScreenConnecting(false);
     setScreenPreviewUrl(null);
-  }, []);
+    // Auto-disable burn-in
+    update({ screenShareActive: false });
+  }, [update]);
 
   // ── Music player ─────────────────────────────────────────────────────────
   interface MusicTrack { id: string; title: string; url: string; isFile?: boolean; }
@@ -2209,123 +2219,140 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
 
           {/* ── Screen Share tab ─────────────────────────────────────── */}
           {activeTab === "screen" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
 
-              {/* Browser requirement notice */}
-              {typeof navigator.mediaDevices?.getDisplayMedia !== "function" && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", borderRadius: 10, background: "rgba(251,191,36,0.07)", border: "1px solid rgba(251,191,36,0.3)", fontSize: 12, color: "#fde68a", lineHeight: 1.6 }}>
-                  <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-                    <span style={{ fontSize: 16, flexShrink: 0 }}>⚠️</span>
-                    <span>Screen capture is blocked inside this preview frame. You must open the app directly in your browser to use screen share.</span>
+              {/* Blocked-in-iframe notice */}
+              {typeof navigator.mediaDevices?.getDisplayMedia !== "function" ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "14px 16px", borderRadius: 12, background: "rgba(251,191,36,0.07)", border: "1px solid rgba(251,191,36,0.3)" }}>
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+                    <span style={{ fontSize: 20, flexShrink: 0 }}>⚠️</span>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: "#fde68a", marginBottom: 4 }}>Open in a real browser tab</div>
+                      <div style={{ fontSize: 12, color: "rgba(253,230,138,0.7)", lineHeight: 1.6 }}>
+                        Screen capture is blocked inside embedded frames. Click the button below to open the dashboard in its own tab, then come back to this Screen tab.
+                      </div>
+                    </div>
                   </div>
                   <button
                     onClick={() => window.open(window.location.href, "_blank")}
-                    style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 6, padding: "8px 16px", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer", border: "1px solid rgba(251,191,36,0.5)", background: "rgba(251,191,36,0.12)", color: "#fde68a" }}
+                    style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 6, padding: "9px 18px", borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: "pointer", border: "1px solid rgba(251,191,36,0.5)", background: "rgba(251,191,36,0.15)", color: "#fde68a" }}
                   >
-                    Open app in new tab →
+                    <MonitorUp size={14} /> Open app in new tab →
                   </button>
                 </div>
-              )}
-
-              {/* Capture button */}
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <button
-                  onClick={screenActive ? stopScreenShare : startScreenShare}
-                  disabled={screenConnecting}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 8,
-                    padding: "10px 20px", borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer",
-                    border: `1px solid ${screenActive ? "#818cf8" : screenConnecting ? "rgba(129,140,248,0.4)" : "rgba(255,255,255,0.15)"}`,
-                    background: screenActive ? "rgba(129,140,248,0.18)" : screenConnecting ? "rgba(129,140,248,0.07)" : "rgba(255,255,255,0.05)",
-                    color: screenActive ? "#a5b4fc" : screenConnecting ? "#818cf8" : "rgba(255,255,255,0.55)",
-                    transition: "all 0.2s ease",
-                  }}
-                >
-                  {screenConnecting ? <Loader2 size={15} style={{ animation: "cr-spin 1s linear infinite" }} /> : <MonitorUp size={15} />}
-                  {screenConnecting ? "Connecting…" : screenActive ? "Stop Screen Share" : "Start Screen Share"}
-                </button>
-                {screenActive && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "4px 10px", borderRadius: 999, background: "rgba(129,140,248,0.12)", border: "1px solid rgba(129,140,248,0.3)" }}>
-                    <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#818cf8", animation: "cr-pulse 1s infinite" }} />
-                    <span style={{ fontSize: 10, fontWeight: 700, color: "#818cf8" }}>CAPTURING</span>
-                  </div>
-                )}
-              </div>
-
-              {screenError && (
-                <div style={{ padding: "8px 12px", borderRadius: 8, background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)", fontSize: 11, color: "#fca5a5" }}>
-                  {screenError}
-                </div>
-              )}
-
-              {/* Live mini-preview */}
-              {screenPreviewUrl && (
-                <div style={{ borderRadius: 10, overflow: "hidden", border: "1px solid rgba(129,140,248,0.25)", background: "#000" }}>
-                  <img src={screenPreviewUrl} alt="Screen preview" style={{ width: "100%", display: "block" }} />
-                  <div style={{ padding: "4px 8px", fontSize: 10, color: "rgba(255,255,255,0.35)", textAlign: "center" }}>Live preview (5 fps)</div>
-                </div>
-              )}
-
-              {/* Show on stream toggle */}
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", borderRadius: 10, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: "#fff" }}>Show on stream</div>
-                  <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", marginTop: 2 }}>Composite screen as PIP overlay</div>
-                </div>
-                <button
-                  onClick={() => {
-                    const next = !bs.screenShareActive;
-                    localUpdate({ screenShareActive: next });
-                    update({ screenShareActive: next });
-                  }}
-                  disabled={!screenActive && !bs.screenShareActive}
-                  style={{
-                    width: 42, height: 24, borderRadius: 12, cursor: "pointer", position: "relative",
-                    background: bs.screenShareActive ? "#818cf8" : "rgba(255,255,255,0.1)",
-                    border: "none", transition: "all 0.2s ease",
-                    opacity: (!screenActive && !bs.screenShareActive) ? 0.4 : 1,
-                  }}
-                >
+              ) : (
+                <>
+                  {/* Main control card */}
                   <div style={{
-                    position: "absolute", top: 3, left: bs.screenShareActive ? 21 : 3,
-                    width: 18, height: 18, borderRadius: "50%", background: "#fff",
-                    transition: "left 0.2s ease", boxShadow: "0 1px 4px rgba(0,0,0,0.3)",
-                  }} />
-                </button>
-              </div>
-
-              {/* Position X */}
-              {[
-                { label: "X Position", key: "screenShareX" as const, min: 0, max: 95, unit: "%" },
-                { label: "Y Position", key: "screenShareY" as const, min: 0, max: 95, unit: "%" },
-                { label: "Width",      key: "screenShareW" as const, min: 5, max: 90, unit: "%" },
-                { label: "Corner Radius", key: "screenShareRadius" as const, min: 0, max: 60, unit: "px" },
-              ].map(({ label, key, min, max, unit }) => (
-                <div key={key}>
-                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-                    <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", textTransform: "uppercase", letterSpacing: "0.07em", display: "flex", alignItems: "center", gap: 5 }}>
-                      {key === "screenShareX" ? <MoveUpRight size={11} /> : key === "screenShareW" ? <Maximize2 size={11} /> : null}
-                      {label}
+                    borderRadius: 14,
+                    background: screenActive
+                      ? "linear-gradient(135deg, rgba(129,140,248,0.12) 0%, rgba(99,102,241,0.08) 100%)"
+                      : "rgba(255,255,255,0.02)",
+                    border: `1px solid ${screenActive ? "rgba(129,140,248,0.35)" : "rgba(255,255,255,0.08)"}`,
+                    padding: "16px",
+                    display: "flex", flexDirection: "column", gap: 12,
+                    transition: "all 0.25s ease",
+                  }}>
+                    {/* Status row */}
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <div style={{
+                          width: 36, height: 36, borderRadius: 10, flexShrink: 0,
+                          background: screenActive ? "rgba(129,140,248,0.2)" : "rgba(255,255,255,0.05)",
+                          border: `1px solid ${screenActive ? "rgba(129,140,248,0.4)" : "rgba(255,255,255,0.1)"}`,
+                          display: "flex", alignItems: "center", justifyContent: "center",
+                        }}>
+                          <MonitorUp size={16} color={screenActive ? "#a5b4fc" : "rgba(255,255,255,0.4)"} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: screenActive ? "#e0e7ff" : "rgba(255,255,255,0.7)" }}>
+                            Screen Share
+                          </div>
+                          <div style={{ fontSize: 11, color: "rgba(255,255,255,0.35)", marginTop: 1 }}>
+                            {screenActive ? "Capturing & compositing at 10 fps" : "Captures your full screen as a PIP overlay"}
+                          </div>
+                        </div>
+                      </div>
+                      {screenActive && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "4px 10px", borderRadius: 999, background: "rgba(129,140,248,0.15)", border: "1px solid rgba(129,140,248,0.4)" }}>
+                          <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#818cf8", animation: "cr-pulse 1s infinite" }} />
+                          <span style={{ fontSize: 10, fontWeight: 700, color: "#a5b4fc", letterSpacing: "0.05em" }}>LIVE</span>
+                        </div>
+                      )}
                     </div>
-                    <span style={{ fontSize: 11, color: "#a5b4fc", fontWeight: 700 }}>{bs[key]}{unit}</span>
-                  </div>
-                  <input
-                    type="range" min={min} max={max} step={1}
-                    value={bs[key]}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      localUpdate({ [key]: val });
-                      if (screenDebRef.current) clearTimeout(screenDebRef.current);
-                      screenDebRef.current = setTimeout(() => update({ [key]: val } as any), 300);
-                    }}
-                    style={{ width: "100%", accentColor: "#818cf8", cursor: "pointer" }}
-                  />
-                </div>
-              ))}
 
-              <div style={{ padding: "8px 12px", borderRadius: 8, background: "rgba(129,140,248,0.05)", border: "1px solid rgba(129,140,248,0.12)", fontSize: 11, color: "rgba(255,255,255,0.35)", lineHeight: 1.6 }}>
-                Composited directly into the stream at 5 fps. Position and size use percentage of frame width/height so they work at any resolution.
-              </div>
+                    {/* Live preview thumbnail */}
+                    {screenPreviewUrl && (
+                      <div style={{ borderRadius: 8, overflow: "hidden", border: "1px solid rgba(129,140,248,0.2)", background: "#000", position: "relative" }}>
+                        <img src={screenPreviewUrl} alt="Screen preview" style={{ width: "100%", display: "block" }} />
+                        <div style={{ position: "absolute", bottom: 6, right: 8, padding: "2px 7px", borderRadius: 5, background: "rgba(0,0,0,0.6)", fontSize: 10, color: "rgba(255,255,255,0.6)", fontWeight: 600 }}>10 fps</div>
+                      </div>
+                    )}
+
+                    {/* Start / Stop button */}
+                    <button
+                      onClick={screenActive ? stopScreenShare : startScreenShare}
+                      disabled={screenConnecting}
+                      style={{
+                        display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+                        padding: "11px 0", borderRadius: 10, fontSize: 13, fontWeight: 700,
+                        cursor: screenConnecting ? "default" : "pointer",
+                        border: `1px solid ${screenActive ? "rgba(239,68,68,0.4)" : "rgba(129,140,248,0.5)"}`,
+                        background: screenActive ? "rgba(239,68,68,0.1)" : "rgba(129,140,248,0.18)",
+                        color: screenActive ? "#fca5a5" : "#a5b4fc",
+                        transition: "all 0.2s ease",
+                        opacity: screenConnecting ? 0.6 : 1,
+                      }}
+                    >
+                      {screenConnecting
+                        ? <><Loader2 size={15} style={{ animation: "cr-spin 1s linear infinite" }} /> Connecting to server…</>
+                        : screenActive
+                          ? <><MonitorUp size={15} /> Stop Screen Share</>
+                          : <><MonitorUp size={15} /> Start Screen Share</>
+                      }
+                    </button>
+
+                    {screenError && (
+                      <div style={{ padding: "9px 12px", borderRadius: 8, background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)", fontSize: 12, color: "#fca5a5", lineHeight: 1.5 }}>
+                        {screenError}
+                      </div>
+                    )}
+
+                    <div style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", lineHeight: 1.5 }}>
+                      Clicking Start opens the browser's screen picker — select <strong style={{ color: "rgba(255,255,255,0.5)" }}>Entire Screen</strong> then click Share. Screen share automatically appears in your stream and stops when you close the share.
+                    </div>
+                  </div>
+
+                  {/* PIP position controls — always visible so you can pre-configure */}
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "14px 16px", borderRadius: 12, background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.07)" }}>
+                    <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 2 }}>PIP Overlay Position &amp; Size</div>
+                    {[
+                      { label: "X Position", key: "screenShareX" as const, min: 0, max: 95, unit: "%" },
+                      { label: "Y Position", key: "screenShareY" as const, min: 0, max: 95, unit: "%" },
+                      { label: "Width",      key: "screenShareW" as const, min: 5, max: 90, unit: "%" },
+                      { label: "Corner Radius", key: "screenShareRadius" as const, min: 0, max: 60, unit: "px" },
+                    ].map(({ label, key, min, max, unit }) => (
+                      <div key={key}>
+                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
+                          <span style={{ fontSize: 11, color: "rgba(255,255,255,0.45)" }}>{label}</span>
+                          <span style={{ fontSize: 11, color: "#a5b4fc", fontWeight: 700 }}>{bs[key]}{unit}</span>
+                        </div>
+                        <input
+                          type="range" min={min} max={max} step={1}
+                          value={bs[key]}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            localUpdate({ [key]: val });
+                            if (screenDebRef.current) clearTimeout(screenDebRef.current);
+                            screenDebRef.current = setTimeout(() => update({ [key]: val } as any), 300);
+                          }}
+                          style={{ width: "100%", accentColor: "#818cf8", cursor: "pointer" }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
