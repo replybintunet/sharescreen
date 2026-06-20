@@ -5,6 +5,8 @@ import {
   ChevronDown, ChevronUp, Radio, ExternalLink, Play, Square, Image,
   Monitor, Smartphone, X, Bell, Mic, MicOff, Volume2, Bot, Send, Loader2,
   MonitorUp, MoveUpRight, Maximize2,
+  Music, SkipForward, SkipBack, Pause, ListMusic, Trash2, Plus, Upload,
+  Radio as RadioIcon,
 } from "lucide-react";
 import { StatsPanel } from "./stats-panel";
 
@@ -121,7 +123,7 @@ interface ControlRoomProps {
   streamProcStats?: Record<string, { cpu: number; mem: number; frames?: number; uptime?: number }>;
 }
 
-type Tab = "news" | "ads" | "break" | "chat" | "stats" | "subs" | "bg" | "alerts" | "mic" | "qr" | "screen";
+type Tab = "news" | "ads" | "break" | "chat" | "stats" | "subs" | "bg" | "alerts" | "mic" | "qr" | "screen" | "music";
 type EditMode = "desktop" | "mobile";
 
 const TABS: { id: Tab; label: string; icon: React.ReactNode; accent: string }[] = [
@@ -136,6 +138,7 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode; accent: string }[] 
   { id: "mic",    label: "Mic",       icon: <Mic size={13} />,           accent: "#10b981" },
   { id: "qr",    label: "QR",        icon: <span style={{ fontSize: 11 }}>▣</span>, accent: "#06b6d4" },
   { id: "screen", label: "Screen",   icon: <MonitorUp size={13} />,                  accent: "#818cf8" },
+  { id: "music",  label: "Music",    icon: <Music size={13} />,                       accent: "#f472b6" },
 ];
 
 const NEWS_STYLES       = ["Ticker", "Breaking", "Lower Third", "Spotlight", "Crawl", "Pop-up", "Scroll Banner"] as const;
@@ -832,6 +835,223 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
     setScreenConnecting(false);
     setScreenPreviewUrl(null);
   }, []);
+
+  // ── Music player ─────────────────────────────────────────────────────────
+  interface MusicTrack { id: string; title: string; url: string; isFile?: boolean; }
+
+  const [playlist, setPlaylist] = useState<MusicTrack[]>([]);
+  const [currentIdx, setCurrentIdx] = useState<number | null>(null);
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const [musicVolume, setMusicVolume] = useState(70);
+  const [musicBroadcast, setMusicBroadcast] = useState(false);
+  const [musicBroadcastActive, setMusicBroadcastActive] = useState(false);
+  const [musicProgress, setMusicProgress] = useState(0); // 0-1
+  const [musicDuration, setMusicDuration] = useState(0);
+  const [musicCurrentTime, setMusicCurrentTime] = useState(0);
+  const [musicAddUrl, setMusicAddUrl] = useState("");
+  const [musicAddTitle, setMusicAddTitle] = useState("");
+  const [musicError, setMusicError] = useState<string | null>(null);
+
+  const musicAudioRef = useRef<HTMLAudioElement | null>(null);
+  const musicCtxRef = useRef<AudioContext | null>(null);
+  const musicSrcNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const musicGainNodeRef = useRef<GainNode | null>(null);
+  const musicProcessorRef = useRef<ScriptProcessorNode | null>(null);
+  const musicWsRef = useRef<WebSocket | null>(null);
+  const musicFileInputRef = useRef<HTMLInputElement | null>(null);
+  const musicProgressRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Ensure audio element exists
+  const getMusicAudio = useCallback((): HTMLAudioElement => {
+    if (!musicAudioRef.current) {
+      const el = new Audio();
+      el.crossOrigin = "anonymous";
+      el.preload = "metadata";
+      el.onended = () => {
+        setMusicPlaying(false);
+        // Auto-advance to next track
+        setCurrentIdx((prev) => {
+          if (prev === null) return null;
+          setPlaylist((pl) => {
+            const next = (prev + 1) % pl.length;
+            if (pl.length > 1) {
+              setTimeout(() => {
+                el.src = pl[next].url;
+                el.play().catch(() => {});
+                setMusicPlaying(true);
+                setCurrentIdx(next);
+              }, 300);
+            }
+            return pl;
+          });
+          return prev;
+        });
+      };
+      musicAudioRef.current = el;
+    }
+    return musicAudioRef.current;
+  }, []);
+
+  // Update volume live
+  useEffect(() => {
+    if (musicGainNodeRef.current) {
+      musicGainNodeRef.current.gain.value = musicVolume / 100;
+    }
+    if (musicAudioRef.current && !musicBroadcastActive) {
+      musicAudioRef.current.volume = musicVolume / 100;
+    }
+  }, [musicVolume, musicBroadcastActive]);
+
+  // Progress ticker
+  useEffect(() => {
+    if (!musicPlaying) { if (musicProgressRef.current) clearInterval(musicProgressRef.current); return; }
+    musicProgressRef.current = setInterval(() => {
+      const el = musicAudioRef.current;
+      if (!el || !el.duration) return;
+      setMusicCurrentTime(el.currentTime);
+      setMusicDuration(el.duration);
+      setMusicProgress(el.currentTime / el.duration);
+    }, 500);
+    return () => { if (musicProgressRef.current) clearInterval(musicProgressRef.current); };
+  }, [musicPlaying]);
+
+  const playTrack = useCallback((idx: number) => {
+    if (idx < 0) return;
+    setPlaylist((pl) => {
+      if (idx >= pl.length) return pl;
+      const track = pl[idx];
+      const el = getMusicAudio();
+      if (musicBroadcastActive && musicCtxRef.current) {
+        // Already broadcasting — just swap src
+        el.src = track.url;
+        el.volume = 1;
+        el.play().catch(() => {});
+      } else {
+        el.src = track.url;
+        el.volume = musicVolume / 100;
+        el.play().catch(() => {});
+      }
+      setMusicPlaying(true);
+      setCurrentIdx(idx);
+      return pl;
+    });
+  }, [getMusicAudio, musicVolume, musicBroadcastActive]);
+
+  const pauseTrack = useCallback(() => {
+    musicAudioRef.current?.pause();
+    setMusicPlaying(false);
+  }, []);
+
+  const resumeTrack = useCallback(() => {
+    musicAudioRef.current?.play().catch(() => {});
+    setMusicPlaying(true);
+  }, []);
+
+  const startMusicBroadcast = useCallback(async () => {
+    const el = getMusicAudio();
+    // Build standalone AudioContext if mic isn't using one, else share
+    let ctx = audioCtxRef.current;
+    let isShared = true;
+    if (!ctx || ctx.state === "closed") {
+      ctx = new AudioContext({ sampleRate: 44100 });
+      isShared = false;
+      musicCtxRef.current = ctx;
+    } else {
+      musicCtxRef.current = ctx;
+    }
+    if (ctx.state === "suspended") await ctx.resume();
+
+    // Create media element source (can only be created once per element per context)
+    if (!musicSrcNodeRef.current) {
+      musicSrcNodeRef.current = ctx.createMediaElementSource(el);
+    }
+    const gain = ctx.createGain();
+    gain.gain.value = musicVolume / 100;
+    musicGainNodeRef.current = gain;
+    musicSrcNodeRef.current.connect(gain);
+
+    if (!isShared || !processorRef.current) {
+      // Create our own processor → ws-mic
+      const processor = ctx.createScriptProcessor(2048, 1, 1);
+      musicProcessorRef.current = processor;
+
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws-mic`);
+      musicWsRef.current = ws;
+
+      processor.onaudioprocess = (e) => {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        const input = e.inputBuffer.getChannelData(0);
+        const pcm = new Int16Array(input.length);
+        for (let i = 0; i < input.length; i++) {
+          const s = Math.max(-1, Math.min(1, input[i]));
+          pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        }
+        ws.send(pcm.buffer);
+      };
+
+      gain.connect(processor);
+      processor.connect(ctx.destination);
+
+      ws.onopen = () => setMusicBroadcastActive(true);
+      ws.onclose = () => { setMusicBroadcastActive(false); };
+    } else {
+      // Mic is active — connect music gain to existing mic ScriptProcessor
+      gain.connect(processorRef.current);
+      setMusicBroadcastActive(true);
+    }
+
+    // When broadcasting, let the AudioContext control volume; mute HTML5 volume
+    el.volume = 1;
+  }, [getMusicAudio, musicVolume]);
+
+  const stopMusicBroadcast = useCallback(() => {
+    musicSrcNodeRef.current?.disconnect();
+    musicSrcNodeRef.current = null;
+    musicGainNodeRef.current?.disconnect();
+    musicGainNodeRef.current = null;
+    musicProcessorRef.current?.disconnect();
+    musicProcessorRef.current = null;
+    musicWsRef.current?.close();
+    musicWsRef.current = null;
+    if (musicCtxRef.current && musicCtxRef.current !== audioCtxRef.current) {
+      musicCtxRef.current.close().catch(() => {});
+    }
+    musicCtxRef.current = null;
+    if (musicAudioRef.current) musicAudioRef.current.volume = musicVolume / 100;
+    setMusicBroadcastActive(false);
+    setMusicBroadcast(false);
+  }, [musicVolume]);
+
+  const addMusicUrl = useCallback(() => {
+    const url = musicAddUrl.trim();
+    if (!url) return;
+    const title = musicAddTitle.trim() || url.split("/").pop() || "Track";
+    setPlaylist((prev) => [...prev, { id: crypto.randomUUID(), title, url }]);
+    setMusicAddUrl("");
+    setMusicAddTitle("");
+    setMusicError(null);
+  }, [musicAddUrl, musicAddTitle]);
+
+  const removeTrack = useCallback((id: string) => {
+    setPlaylist((prev) => {
+      const idx = prev.findIndex((t) => t.id === id);
+      const next = prev.filter((t) => t.id !== id);
+      setCurrentIdx((ci) => {
+        if (ci === null) return null;
+        if (idx === ci) { musicAudioRef.current?.pause(); setMusicPlaying(false); return null; }
+        if (idx < ci) return ci - 1;
+        return ci;
+      });
+      return next;
+    });
+  }, []);
+
+  const fmtTime = (s: number) => {
+    const m = Math.floor(s / 60);
+    const sec = Math.floor(s % 60);
+    return `${m}:${sec.toString().padStart(2, "0")}`;
+  };
 
   // Per-element countdown: key → seconds remaining
   const [countdowns, setCountdowns] = useState<Record<string, number>>({});
@@ -2046,6 +2266,249 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
 
               <div style={{ padding: "8px 12px", borderRadius: 8, background: "rgba(129,140,248,0.05)", border: "1px solid rgba(129,140,248,0.12)", fontSize: 11, color: "rgba(255,255,255,0.35)", lineHeight: 1.6 }}>
                 Composited directly into the stream at 5 fps. Position and size use percentage of frame width/height so they work at any resolution.
+              </div>
+            </div>
+          )}
+
+          {/* ── Music tab ────────────────────────────────────────────── */}
+          {activeTab === "music" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+
+              {/* Hidden file input */}
+              <input
+                ref={musicFileInputRef}
+                type="file"
+                accept="audio/*"
+                multiple
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  files.forEach((f) => {
+                    const url = URL.createObjectURL(f);
+                    setPlaylist((prev) => [...prev, { id: crypto.randomUUID(), title: f.name.replace(/\.[^.]+$/, ""), url, isFile: true }]);
+                  });
+                  e.target.value = "";
+                }}
+              />
+
+              {/* Now Playing */}
+              {currentIdx !== null && playlist[currentIdx] && (
+                <div style={{
+                  borderRadius: 14, background: "linear-gradient(135deg, rgba(244,114,182,0.12) 0%, rgba(168,85,247,0.08) 100%)",
+                  border: "1px solid rgba(244,114,182,0.25)", padding: "14px 16px",
+                  display: "flex", flexDirection: "column", gap: 10,
+                }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <div style={{
+                      width: 36, height: 36, borderRadius: 10, flexShrink: 0,
+                      background: "rgba(244,114,182,0.15)", border: "1px solid rgba(244,114,182,0.3)",
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                    }}>
+                      {musicPlaying
+                        ? <div style={{ display: "flex", gap: 2, alignItems: "flex-end" }}>
+                            {[1,1.5,0.8,1.2,0.9].map((h,i) => (
+                              <div key={i} style={{ width: 3, borderRadius: 2, background: "#f472b6", height: `${h * 12}px`, animation: `cr-pulse ${0.4 + i * 0.1}s ease-in-out infinite alternate` }} />
+                            ))}
+                          </div>
+                        : <Music size={16} color="#f472b6" />}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {playlist[currentIdx].title}
+                      </div>
+                      <div style={{ fontSize: 10, color: "rgba(255,255,255,0.35)", marginTop: 1 }}>
+                        {playlist[currentIdx].isFile ? "Local file" : "Stream URL"} · Track {currentIdx + 1}/{playlist.length}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Progress bar */}
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", fontVariantNumeric: "tabular-nums", width: 30, textAlign: "right" }}>
+                      {fmtTime(musicCurrentTime)}
+                    </span>
+                    <div
+                      style={{ flex: 1, height: 4, borderRadius: 2, background: "rgba(255,255,255,0.1)", cursor: "pointer", position: "relative" }}
+                      onClick={(e) => {
+                        const el = musicAudioRef.current;
+                        if (!el || !el.duration) return;
+                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        const pct = (e.clientX - rect.left) / rect.width;
+                        el.currentTime = pct * el.duration;
+                      }}
+                    >
+                      <div style={{ position: "absolute", left: 0, top: 0, height: "100%", borderRadius: 2, background: "#f472b6", width: `${musicProgress * 100}%`, transition: "width 0.5s linear" }} />
+                    </div>
+                    <span style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", fontVariantNumeric: "tabular-nums", width: 30 }}>
+                      {fmtTime(musicDuration)}
+                    </span>
+                  </div>
+
+                  {/* Controls */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+                    <button
+                      onClick={() => { const idx = ((currentIdx ?? 0) - 1 + playlist.length) % playlist.length; playTrack(idx); }}
+                      style={{ background: "none", border: "none", color: "rgba(255,255,255,0.5)", cursor: "pointer", display: "flex", padding: 4 }}
+                    ><SkipBack size={18} /></button>
+
+                    <button
+                      onClick={() => musicPlaying ? pauseTrack() : resumeTrack()}
+                      style={{
+                        width: 40, height: 40, borderRadius: "50%", border: "none", cursor: "pointer",
+                        background: "rgba(244,114,182,0.85)", color: "#fff",
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        boxShadow: "0 2px 12px rgba(244,114,182,0.35)",
+                      }}
+                    >
+                      {musicPlaying ? <Pause size={18} /> : <Play size={18} />}
+                    </button>
+
+                    <button
+                      onClick={() => { const idx = ((currentIdx ?? 0) + 1) % playlist.length; playTrack(idx); }}
+                      style={{ background: "none", border: "none", color: "rgba(255,255,255,0.5)", cursor: "pointer", display: "flex", padding: 4 }}
+                    ><SkipForward size={18} /></button>
+                  </div>
+                </div>
+              )}
+
+              {/* Volume */}
+              <div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                  <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", textTransform: "uppercase", letterSpacing: "0.07em", display: "flex", alignItems: "center", gap: 5 }}>
+                    <Volume2 size={11} /> Volume
+                  </div>
+                  <span style={{ fontSize: 11, color: "#f472b6", fontWeight: 700 }}>{musicVolume}%</span>
+                </div>
+                <input
+                  type="range" min={0} max={100} step={1} value={musicVolume}
+                  onChange={(e) => setMusicVolume(Number(e.target.value))}
+                  style={{ width: "100%", accentColor: "#f472b6", cursor: "pointer" }}
+                />
+              </div>
+
+              {/* Broadcast to stream toggle */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", borderRadius: 10, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "#fff", display: "flex", alignItems: "center", gap: 6 }}>
+                    <RadioIcon size={13} color="#f472b6" /> Mix to broadcast
+                  </div>
+                  <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", marginTop: 2 }}>Send music audio into your RTMP stream</div>
+                </div>
+                <button
+                  onClick={() => {
+                    if (musicBroadcastActive) { stopMusicBroadcast(); }
+                    else { setMusicBroadcast(true); startMusicBroadcast().catch(() => {}); }
+                  }}
+                  style={{
+                    width: 42, height: 24, borderRadius: 12, cursor: "pointer", position: "relative",
+                    background: musicBroadcastActive ? "#f472b6" : "rgba(255,255,255,0.1)",
+                    border: "none", transition: "all 0.2s ease",
+                  }}
+                >
+                  <div style={{
+                    position: "absolute", top: 3, left: musicBroadcastActive ? 21 : 3,
+                    width: 18, height: 18, borderRadius: "50%", background: "#fff",
+                    transition: "left 0.2s ease", boxShadow: "0 1px 4px rgba(0,0,0,0.3)",
+                  }} />
+                </button>
+              </div>
+
+              {musicBroadcastActive && (
+                <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "5px 10px", borderRadius: 7, background: "rgba(244,114,182,0.1)", border: "1px solid rgba(244,114,182,0.2)" }}>
+                  <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#f472b6", animation: "cr-pulse 1s infinite" }} />
+                  <span style={{ fontSize: 11, color: "#f9a8d4", fontWeight: 600 }}>Music is being mixed into your live stream</span>
+                </div>
+              )}
+
+              {/* Add track — URL */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", borderRadius: 10, background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)" }}>
+                <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", textTransform: "uppercase", letterSpacing: "0.07em", display: "flex", alignItems: "center", gap: 5 }}>
+                  <Plus size={11} /> Add Track
+                </div>
+                <input
+                  type="text"
+                  value={musicAddTitle}
+                  onChange={(e) => setMusicAddTitle(e.target.value)}
+                  placeholder="Track title (optional)"
+                  style={{ padding: "7px 10px", borderRadius: 7, fontSize: 12, background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", color: "#fff", outline: "none" }}
+                />
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    type="text"
+                    value={musicAddUrl}
+                    onChange={(e) => setMusicAddUrl(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") addMusicUrl(); }}
+                    placeholder="Direct audio URL (.mp3, .ogg, .wav…)"
+                    style={{ flex: 1, padding: "7px 10px", borderRadius: 7, fontSize: 12, background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", color: "#fff", outline: "none" }}
+                  />
+                  <button
+                    onClick={addMusicUrl}
+                    disabled={!musicAddUrl.trim()}
+                    style={{ padding: "7px 14px", borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: "pointer", background: "rgba(244,114,182,0.18)", border: "1px solid rgba(244,114,182,0.3)", color: "#f9a8d4", opacity: musicAddUrl.trim() ? 1 : 0.4 }}
+                  >Add</button>
+                </div>
+                <button
+                  onClick={() => musicFileInputRef.current?.click()}
+                  style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "7px 14px", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: "pointer", background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.55)" }}
+                >
+                  <Upload size={13} /> Upload audio file
+                </button>
+              </div>
+
+              {musicError && (
+                <div style={{ padding: "7px 12px", borderRadius: 8, background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)", fontSize: 11, color: "#fca5a5" }}>
+                  {musicError}
+                </div>
+              )}
+
+              {/* Playlist */}
+              {playlist.length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
+                  <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 6, display: "flex", alignItems: "center", gap: 5 }}>
+                    <ListMusic size={11} /> Playlist · {playlist.length} track{playlist.length !== 1 ? "s" : ""}
+                  </div>
+                  {playlist.map((track, idx) => (
+                    <div
+                      key={track.id}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 8,
+                        background: currentIdx === idx ? "rgba(244,114,182,0.08)" : "rgba(255,255,255,0.02)",
+                        border: `1px solid ${currentIdx === idx ? "rgba(244,114,182,0.2)" : "transparent"}`,
+                        marginBottom: 3, cursor: "pointer",
+                        transition: "all 0.15s ease",
+                      }}
+                      onClick={() => playTrack(idx)}
+                    >
+                      <div style={{ width: 24, height: 24, borderRadius: 6, background: currentIdx === idx ? "rgba(244,114,182,0.2)" : "rgba(255,255,255,0.05)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        {currentIdx === idx && musicPlaying
+                          ? <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#f472b6", animation: "cr-pulse 0.8s infinite" }} />
+                          : <span style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontWeight: 700 }}>{idx + 1}</span>
+                        }
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12, fontWeight: currentIdx === idx ? 700 : 400, color: currentIdx === idx ? "#f9a8d4" : "rgba(255,255,255,0.7)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {track.title}
+                        </div>
+                        <div style={{ fontSize: 10, color: "rgba(255,255,255,0.25)", marginTop: 1 }}>{track.isFile ? "Local file" : "URL"}</div>
+                      </div>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); removeTrack(track.id); }}
+                        style={{ background: "none", border: "none", color: "rgba(255,255,255,0.2)", cursor: "pointer", display: "flex", padding: 4, borderRadius: 4, flexShrink: 0 }}
+                      ><Trash2 size={13} /></button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {playlist.length === 0 && (
+                <div style={{ textAlign: "center", padding: "28px 16px", color: "rgba(255,255,255,0.2)", fontSize: 12 }}>
+                  <Music size={28} style={{ opacity: 0.2, margin: "0 auto 8px" }} />
+                  <div>No tracks yet — add a URL or upload an audio file above</div>
+                </div>
+              )}
+
+              <div style={{ padding: "8px 12px", borderRadius: 8, background: "rgba(244,114,182,0.04)", border: "1px solid rgba(244,114,182,0.1)", fontSize: 11, color: "rgba(255,255,255,0.3)", lineHeight: 1.6 }}>
+                Plays music in your browser. Enable "Mix to broadcast" to route it into your live RTMP stream via the mic audio pipe. Use direct audio URLs (MP3, OGG, WAV) — streaming sites block CORS.
               </div>
             </div>
           )}
