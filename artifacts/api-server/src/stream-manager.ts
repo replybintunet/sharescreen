@@ -145,6 +145,13 @@ export function writeToBrowserCamera(streamId: string, data: Buffer): boolean {
   try { (pipe as any).write(data); return true; } catch { return false; }
 }
 
+/** Push a JPEG frame from the browser screen-share WS to all active uiRenderers */
+export function setScreenShareFrameForAll(jpegBuf: Buffer): void {
+  activeStreams.forEach((proc) => {
+    proc.uiRenderer?.setScreenShareFrame(jpegBuf);
+  });
+}
+
 // Global stream source volume (0–100). Controlled live via VolumeControlPipe — no restart.
 let globalStreamVolume = 100;
 export function updateStreamVolume(vol: number): void {
@@ -716,12 +723,14 @@ async function resolveInputUrl(
 
   if (sourceType === "camera") {
     // Browser camera mode — WebSocket sends video data directly to FFmpeg stdin.
-    // Also handle cameraDevice === "__browser__" so guestroom mode works even
-    // before the guest connects (FFmpeg waits on pipe:0 for WebM data).
-    if (browserCameraStreams.has(stream.id) || stream.cameraDevice === "__browser__") {
+    // Treat empty device, __browser__, or the schema placeholder /dev/video0
+    // (which doesn't exist in cloud/Replit environments) as __browser__ so that
+    // Guest Room mode works without needing to explicitly set the device path.
+    const device = stream.cameraDevice || "";
+    const isPlaceholder = device === "" || device === "/dev/video0";
+    if (browserCameraStreams.has(stream.id) || device === "__browser__" || isPlaceholder) {
       return { url: "__browser__", sourceType: "camera" };
     }
-    const device = stream.cameraDevice || "/dev/video0";
     return { url: device, sourceType: "camera" };
   }
 

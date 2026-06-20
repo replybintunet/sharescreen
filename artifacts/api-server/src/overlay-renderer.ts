@@ -1,4 +1,4 @@
-import { createCanvas } from "@napi-rs/canvas";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { Readable } from "stream";
 import QRCode from "qrcode";
 
@@ -124,6 +124,13 @@ export interface OverlayState {
 
   // ── Featured comment (StreamYard-style single comment highlight) ───────────
   featuredComment: { name: string; text: string; color?: string; ts: number } | null;
+
+  // ── Screen Share PIP overlay ──────────────────────────────────────────────
+  screenShareActive: boolean;
+  screenShareX: number;       // 0–100 % from left
+  screenShareY: number;       // 0–100 % from top
+  screenShareW: number;       // width as % of video width (5–100)
+  screenShareRadius: number;  // corner radius px (0–80)
 }
 
 export function defaultOverlayState(): OverlayState {
@@ -196,6 +203,11 @@ export function defaultOverlayState(): OverlayState {
     qrTitle: "",
     qrSize: 160,
     qrPosition: { x: 88, y: 10 },
+    screenShareActive: false,
+    screenShareX: 60,
+    screenShareY: 5,
+    screenShareW: 38,
+    screenShareRadius: 16,
   };
 }
 
@@ -251,6 +263,10 @@ export class OverlayRenderer {
   // QR code matrix cache
   private qrMatrix: boolean[][] | null = null;
   private cachedQrUrl = "";
+
+  // Screen share PIP: last decoded JPEG frame
+  private screenShareImg: import("@napi-rs/canvas").Image | null = null;
+  private screenShareDecoding = false;
 
   private _panelAlpha = 1;
 
@@ -393,6 +409,21 @@ export class OverlayRenderer {
    */
   setExternalFrame(frame: Buffer | null): void {
     this.externalFrame = frame;
+  }
+
+  /**
+   * Accept a JPEG buffer from the browser screen-share WebSocket and decode it
+   * asynchronously. The most recently decoded Image is composited by renderFrame()
+   * as a PIP overlay when state.screenShareActive is true.
+   */
+  setScreenShareFrame(jpegBuf: Buffer): void {
+    if (this.screenShareDecoding) return; // skip if still decoding previous frame
+    this.screenShareDecoding = true;
+    // loadImage is imported from @napi-rs/canvas at module top
+    (loadImage as (src: Buffer) => Promise<import("@napi-rs/canvas").Image>)(jpegBuf)
+      .then((img) => { this.screenShareImg = img; })
+      .catch(() => {})
+      .finally(() => { this.screenShareDecoding = false; });
   }
 
   stop() {
@@ -638,6 +669,38 @@ export class OverlayRenderer {
     this.withPanelAlpha(this.alphas.break,                () => this.drawBreak(t));
     this.withPanelAlpha(this.alphas.qr,                   () => this.drawQR());
     this.withPanelAlpha(this.alphas.featured * nonBreak,  () => this.drawFeaturedComment());
+
+    // ── Screen share PIP (always on top, with rounded corners) ───────────────
+    if (state.screenShareActive && this.screenShareImg) {
+      const img = this.screenShareImg;
+      const x = this.px(state.screenShareX, W);
+      const y = this.px(state.screenShareY, H);
+      const w = this.px(state.screenShareW, W);
+      const h = Math.round(w * (img.height / img.width));
+      const r = Math.max(0, Math.min(state.screenShareRadius ?? 16, Math.min(w, h) / 2));
+      const { ctx } = this;
+      ctx.save();
+      // Rounded clip using manual arc path (broadest canvas compat)
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.arcTo(x + w, y,     x + w, y + r,     r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+      ctx.lineTo(x + r, y + h);
+      ctx.arcTo(x,      y + h, x,      y + h - r, r);
+      ctx.lineTo(x, y + r);
+      ctx.arcTo(x, y,         x + r,  y,          r);
+      ctx.closePath();
+      ctx.clip();
+      // @ts-ignore — napi-rs/canvas Image is compatible with drawImage
+      ctx.drawImage(img, x, y, w, h);
+      // Subtle border
+      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
 
     return this.toRawRGBA();
   }

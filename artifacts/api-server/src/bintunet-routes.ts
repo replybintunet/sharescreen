@@ -24,6 +24,7 @@ import {
   writeToBrowserCamera,
   browserCameraStreams,
   getStreamLogBuffers,
+  setScreenShareFrameForAll,
 } from "./stream-manager";
 import { getTikTokStreamUrl } from "./tiktok-extractor";
 import { startLiveCountPolling, stopLiveCountPolling, getLiveChatId, fetchLiveChat } from "./youtube-counter";
@@ -177,6 +178,11 @@ let broadcastState: BroadcastState = {
   qrSize: 160,
   qrPosition: { x: 88, y: 10 },
   featuredComment: null,
+  screenShareActive: false,
+  screenShareX: 60,
+  screenShareY: 5,
+  screenShareW: 38,
+  screenShareRadius: 16,
 };
 
 const uploadDir = path.join(process.cwd(), "uploads");
@@ -782,6 +788,7 @@ export async function registerBintunetRoutes(
   const wss    = new WebSocketServer({ noServer: true });
   const micWss = new WebSocketServer({ noServer: true });
   const camWss = new WebSocketServer({ noServer: true });
+  const screenWss = new WebSocketServer({ noServer: true });
 
   httpServer.on("upgrade", (req, socket, head) => {
     const url = req.url ?? "";
@@ -789,9 +796,10 @@ export async function registerBintunetRoutes(
     const route = (target: typeof wss) => {
       target.handleUpgrade(req, socket, head, (ws) => target.emit("connection", ws, req));
     };
-    if (pathname === "/ws")      return route(wss);
-    if (pathname === "/ws-mic")  return route(micWss);
-    if (pathname === "/ws-cam")  return route(camWss);
+    if (pathname === "/ws")         return route(wss);
+    if (pathname === "/ws-mic")     return route(micWss);
+    if (pathname === "/ws-cam")     return route(camWss);
+    if (pathname === "/ws-screen")  return route(screenWss);
     socket.destroy();
   });
 
@@ -816,6 +824,25 @@ export async function registerBintunetRoutes(
         feedMicAudio(data as Buffer);
       }
     });
+  });
+
+  // ── /ws-screen — browser screen-share JPEG frames → uiRenderer PIP ──────
+  screenWss.on("connection", (ws) => {
+    let authenticated = false;
+    ws.on("message", (data, isBinary) => {
+      if (isBinary) {
+        if (authenticated) setScreenShareFrameForAll(data as Buffer);
+        return;
+      }
+      try {
+        const msg = JSON.parse(data.toString());
+        if (msg.type === "screen_auth" && msg.sessionId) {
+          authenticated = true;
+          ws.send(JSON.stringify({ type: "screen_auth_ok" }));
+        }
+      } catch {}
+    });
+    ws.on("close", () => { authenticated = false; });
   });
 
   // ── /ws-cam — browser camera WebM → FFmpeg stdin (pipe:0) ─────────────
