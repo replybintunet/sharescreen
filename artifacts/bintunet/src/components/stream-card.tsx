@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,10 +11,11 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import {
   Play, Square, RotateCcw, Trash2, ChevronDown, ChevronUp,
   Volume2, VolumeX, Monitor, Smartphone, Settings2, Terminal,
-  Video, Camera, Radio, Info, Wifi, Usb, HelpCircle, Youtube,
+  Camera, Info, Wifi, Youtube,
   Link2, Copy, Check, BarChart2, Loader2, Lock, Unlock, ShieldAlert, Tv,
+  Usb, Radio,
 } from "lucide-react";
-import { SiTiktok } from "react-icons/si";
+import { SiTiktok, SiX } from "react-icons/si";
 import type { StreamConfig } from "@/types/schema";
 import { LivePreview } from "./live-preview";
 import { StatsWidget } from "./stats-widget";
@@ -59,128 +60,10 @@ const sourceTypeConfig = {
   tiktok: { label: "TikTok", icon: SiTiktok, color: "text-pink-500" },
   youtube: { label: "YouTube", icon: Youtube, color: "text-red-500" },
   camera: { label: "Camera", icon: Camera, color: "text-blue-500" },
+  xspace: { label: "X Space", icon: SiX, color: "text-foreground" },
 };
 
-function CameraGuide() {
-  const [open, setOpen] = useState(false);
-
-  const methods = [
-    {
-      icon: Usb,
-      color: "text-blue-500",
-      title: "USB Webcam",
-      value: "/dev/video0",
-      steps: [
-        "Plug your USB webcam into the server",
-        "Check available devices: ls /dev/video*",
-        "Use /dev/video0 (or video1, video2…)",
-      ],
-    },
-    {
-      icon: Smartphone,
-      color: "text-pink-500",
-      title: "Android Phone (DroidCam)",
-      value: "rtsp://192.168.x.x:4747/video",
-      steps: [
-        "Install DroidCam on your Android phone",
-        "Install DroidCam client on the server (optional)",
-        "Or just copy the RTSP URL shown in the app and paste it here",
-        "Default URL: rtsp://PHONE_IP:4747/video",
-      ],
-    },
-    {
-      icon: Smartphone,
-      color: "text-gray-400",
-      title: "iPhone / iPad (EpocCam)",
-      value: "rtsp://192.168.x.x:4747/video",
-      steps: [
-        "Install EpocCam app on your iPhone",
-        "Install EpocCam driver on the computer",
-        "Phone appears as virtual camera: use /dev/video0",
-        "Or use the RTSP URL shown in the EpocCam app",
-      ],
-    },
-    {
-      icon: Wifi,
-      color: "text-emerald-500",
-      title: "IP / Network Camera (RTSP)",
-      value: "rtsp://admin:password@192.168.1.100:554/stream",
-      steps: [
-        "Find your camera's RTSP URL in its settings or manual",
-        "Common format: rtsp://USER:PASS@IP:554/stream",
-        "IP Webcam (Android) app → use the URL it displays",
-        "Paste the full RTSP URL into the device field above",
-      ],
-    },
-    {
-      icon: Video,
-      color: "text-orange-500",
-      title: "OBS Virtual Camera",
-      value: "/dev/video0",
-      steps: [
-        "In OBS: Tools → Start Virtual Camera",
-        "OBS will appear as a V4L2 device on Linux",
-        "Use /dev/video0 (or check with ls /dev/video*)",
-        "Install v4l2loopback if needed: sudo apt install v4l2loopback-dkms",
-      ],
-    },
-  ];
-
-  return (
-    <div className="rounded-lg border border-dashed border-border">
-      <button
-        className="w-full flex items-center justify-between px-3 py-2.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
-        onClick={() => setOpen((v) => !v)}
-        data-testid="button-camera-guide"
-      >
-        <span className="flex items-center gap-2">
-          <HelpCircle className="w-3.5 h-3.5" />
-          How to connect a camera
-        </span>
-        {open ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-      </button>
-
-      {open && (
-        <div className="border-t border-border px-3 pb-3 pt-2 space-y-3">
-          <p className="text-xs text-muted-foreground">
-            Enter a device path like <code className="bg-muted px-1 rounded">/dev/video0</code> for local cameras,
-            or an RTSP/HTTP URL for remote cameras. All methods supported.
-          </p>
-          <div className="space-y-2">
-            {methods.map((method) => {
-              const Icon = method.icon;
-              return (
-                <div key={method.title} className="rounded-md bg-muted/40 p-3 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="flex items-center gap-1.5 font-medium text-xs">
-                      <Icon className={`w-3.5 h-3.5 ${method.color}`} />
-                      {method.title}
-                    </span>
-                    <code className="text-[10px] bg-background border rounded px-1.5 py-0.5 text-muted-foreground font-mono select-all">
-                      {method.value}
-                    </code>
-                  </div>
-                  <ul className="space-y-0.5">
-                    {method.steps.map((step, i) => (
-                      <li key={i} className="text-xs text-muted-foreground flex gap-1.5">
-                        <span className="shrink-0 text-primary font-bold">{i + 1}.</span>
-                        {step}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            <Info className="w-3 h-3 inline mr-1" />
-            Make sure your server and camera are on the same network for RTSP streams.
-          </p>
-        </div>
-      )}
-    </div>
-  );
-}
+type CameraMode = "local" | "rtsp" | "phone";
 
 function CameraLinkButton({ streamId }: { streamId: string }) {
   const { toast } = useToast();
@@ -215,14 +98,13 @@ function CameraLinkButton({ streamId }: { streamId: string }) {
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">Generate a phone-friendly link to monitor this stream's chat and status.</p>
+        <p className="text-xs text-muted-foreground">Generate a phone-friendly monitoring link for chat and status.</p>
         <Button
           variant="outline"
           size="sm"
           onClick={generate}
           disabled={loading}
           className="gap-1.5 text-xs h-8 shrink-0"
-          data-testid={`button-camera-link-${streamId}`}
         >
           {loading ? (
             <><Link2 className="w-3.5 h-3.5 animate-pulse" /> Generating…</>
@@ -237,7 +119,7 @@ function CameraLinkButton({ streamId }: { streamId: string }) {
           <Button variant="ghost" size="icon" className="w-6 h-6 shrink-0" onClick={copyUrl} title="Copy link">
             {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
           </Button>
-          <a href={cameraUrl} target="_blank" rel="noopener noreferrer" title="Open on phone">
+          <a href={cameraUrl} target="_blank" rel="noopener noreferrer">
             <Button variant="ghost" size="icon" className="w-6 h-6 shrink-0">
               <Link2 className="w-3 h-3" />
             </Button>
@@ -251,13 +133,15 @@ function CameraLinkButton({ streamId }: { streamId: string }) {
 function getSourceDisplay(stream: StreamConfig): string {
   if (stream.sourceType === "youtube") return stream.youtubeSourceUrl || "";
   if (stream.sourceType === "camera") return stream.cameraDevice || "/dev/video0";
+  if (stream.sourceType === "xspace") return stream.xspaceUrl ? "X Space" : "";
   return stream.tiktokUsername ? `@${stream.tiktokUsername}` : "";
 }
 
 function canStart(stream: StreamConfig): boolean {
-  const hasOutput = !!(stream.youtubeStreamKey || stream.facebookRtmpUrl);
+  const hasOutput = !!(stream.youtubeStreamKey || stream.facebookRtmpUrl || stream.tiktokStreamKey);
   if (stream.sourceType === "youtube") return !!(stream.youtubeSourceUrl) && hasOutput;
   if (stream.sourceType === "camera") return !!(stream.cameraDevice) && hasOutput;
+  if (stream.sourceType === "xspace") return !!(stream.xspaceUrl) && hasOutput;
   return !!(stream.tiktokUsername) && hasOutput;
 }
 
@@ -271,6 +155,7 @@ export function StreamCard({
   const [showStats, setShowStats] = useState(false);
   const [locked, setLocked] = useState(false);
   const [pendingAction, setPendingAction] = useState<"stop" | "restart" | null>(null);
+  const [cameraMode, setCameraMode] = useState<CameraMode>("local");
   const logEndRef = useRef<HTMLDivElement>(null);
   const isActive = stream.status === "streaming" || stream.status === "reconnecting";
   const config = statusConfig[stream.status];
@@ -317,6 +202,7 @@ export function StreamCard({
               {config.label}
             </Badge>
           </div>
+
           <div className="flex items-center gap-1 shrink-0">
             {isActive && procStats && (
               <div
@@ -327,20 +213,13 @@ export function StreamCard({
                 }}
                 title="FFmpeg CPU & RAM usage"
               >
-                <span
-                  className={
-                    procStats.cpu > 80 ? "text-red-500" :
-                    procStats.cpu > 50 ? "text-amber-500" :
-                    "text-emerald-500"
-                  }
-                >
+                <span className={procStats.cpu > 80 ? "text-red-500" : procStats.cpu > 50 ? "text-amber-500" : "text-emerald-500"}>
                   {procStats.cpu.toFixed(1)}%
                 </span>
                 <span className="text-muted-foreground/60">·</span>
                 <span className="text-muted-foreground">{procStats.mem}MB</span>
               </div>
             )}
-            {/* Stream lock button — visible when live */}
             {isActive && (
               <Button
                 size="icon"
@@ -390,10 +269,11 @@ export function StreamCard({
             </CollapsibleTrigger>
             <CollapsibleContent className="pt-3 space-y-4">
 
+              {/* ── Input source selector (2×2 grid) ── */}
               <div className="space-y-2">
                 <Label className="text-sm">Input Source</Label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["tiktok", "youtube", "camera"] as const).map((type) => {
+                <div className="grid grid-cols-2 gap-2">
+                  {(["tiktok", "youtube", "camera", "xspace"] as const).map((type) => {
                     const cfg = sourceTypeConfig[type];
                     const Icon = cfg.icon;
                     const selected = sourceType === type;
@@ -403,13 +283,13 @@ export function StreamCard({
                         onClick={() => !isActive && onUpdate(stream.id, { sourceType: type })}
                         disabled={isActive}
                         data-testid={`button-source-${type}-${stream.id}`}
-                        className={`flex flex-col items-center gap-1.5 p-2.5 rounded-lg border text-xs font-medium transition-all ${
+                        className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs font-medium transition-all ${
                           selected
                             ? "border-primary bg-primary/10 text-primary"
                             : "border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-foreground"
                         } disabled:opacity-50 disabled:cursor-not-allowed`}
                       >
-                        <Icon className={`w-4 h-4 ${selected ? "text-primary" : cfg.color}`} />
+                        <Icon className={`w-4 h-4 shrink-0 ${selected ? "text-primary" : cfg.color}`} />
                         {cfg.label}
                       </button>
                     );
@@ -417,6 +297,7 @@ export function StreamCard({
                 </div>
               </div>
 
+              {/* ── TikTok source ── */}
               {sourceType === "tiktok" && (
                 <div className="space-y-2">
                   <Label htmlFor={`tiktok-${stream.id}`} className="text-sm flex items-center gap-1.5">
@@ -433,6 +314,7 @@ export function StreamCard({
                 </div>
               )}
 
+              {/* ── YouTube source ── */}
               {sourceType === "youtube" && (
                 <div className="space-y-2">
                   <Label htmlFor={`yt-src-${stream.id}`} className="text-sm flex items-center gap-1.5">
@@ -447,62 +329,239 @@ export function StreamCard({
                     data-testid={`input-youtube-source-${stream.id}`}
                   />
                   <p className="text-xs text-muted-foreground">
-                    Requires <code className="bg-muted px-1 rounded">yt-dlp</code> installed on the server. Channel must be live.
+                    Uses <code className="bg-muted px-1 rounded">streamlink</code> — channel must be live.
                   </p>
                 </div>
               )}
 
-              {sourceType === "camera" && (
+              {/* ── X Space source ── */}
+              {sourceType === "xspace" && (
                 <div className="space-y-3">
                   <div className="space-y-2">
-                    <Label htmlFor={`cam-${stream.id}`} className="text-sm flex items-center gap-1.5">
-                      <Camera className="w-3.5 h-3.5 text-blue-500" /> Camera Device or RTSP URL
+                    <Label htmlFor={`xspace-${stream.id}`} className="text-sm flex items-center gap-1.5">
+                      <SiX className="w-3.5 h-3.5" /> X Space URL
                     </Label>
                     <Input
-                      id={`cam-${stream.id}`}
-                      placeholder="/dev/video0  or  rtsp://192.168.1.x:8080/video"
-                      value={stream.cameraDevice}
-                      onChange={(e) => onUpdate(stream.id, { cameraDevice: e.target.value })}
+                      id={`xspace-${stream.id}`}
+                      placeholder="https://x.com/i/spaces/..."
+                      value={stream.xspaceUrl}
+                      onChange={(e) => onUpdate(stream.id, { xspaceUrl: e.target.value })}
                       disabled={isActive}
-                      data-testid={`input-camera-${stream.id}`}
+                      data-testid={`input-xspace-${stream.id}`}
                     />
-                    <p className="text-xs text-muted-foreground">
-                      Enter a local device path or any RTSP/HTTP stream URL
-                    </p>
+                    <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5 space-y-1.5">
+                      <p className="text-xs font-medium flex items-center gap-1.5">
+                        <Radio className="w-3 h-3 text-sky-500" /> Audio-only restream
+                      </p>
+                      <ul className="space-y-1">
+                        {[
+                          "Paste the full X Space URL (https://x.com/i/spaces/…)",
+                          "Space must be live when you press Start",
+                          "Audio is pulled via yt-dlp — video output uses a gradient background",
+                          "yt-dlp must be installed on the server",
+                        ].map((tip, i) => (
+                          <li key={i} className="text-xs text-muted-foreground flex gap-1.5">
+                            <span className="shrink-0 text-primary font-bold">{i + 1}.</span>
+                            {tip}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   </div>
-                  <CameraLinkButton streamId={stream.id} />
-                  <CameraGuide />
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor={`youtube-key-${stream.id}`} className="text-sm flex items-center gap-1.5">
-                    <Youtube className="w-3.5 h-3.5 text-red-500" /> YouTube Stream Key
-                  </Label>
-                  <Input
-                    id={`youtube-key-${stream.id}`}
-                    placeholder="xxxx-xxxx-xxxx-xxxx"
-                    type="password"
-                    value={stream.youtubeStreamKey}
-                    onChange={(e) => onUpdate(stream.id, { youtubeStreamKey: e.target.value })}
-                    disabled={isActive}
-                    data-testid={`input-youtube-${stream.id}`}
-                  />
+              {/* ── Camera source — redesigned with sub-tabs ── */}
+              {sourceType === "camera" && (
+                <div className="space-y-3">
+                  {/* Camera mode sub-tabs */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(["local", "rtsp", "phone"] as CameraMode[]).map((mode) => {
+                      const icons: Record<CameraMode, React.ReactNode> = {
+                        local: <Usb className="w-3.5 h-3.5" />,
+                        rtsp: <Wifi className="w-3.5 h-3.5" />,
+                        phone: <Smartphone className="w-3.5 h-3.5" />,
+                      };
+                      const labels: Record<CameraMode, string> = {
+                        local: "USB / Local",
+                        rtsp: "RTSP / IP Cam",
+                        phone: "Phone",
+                      };
+                      const selected = cameraMode === mode;
+                      return (
+                        <button
+                          key={mode}
+                          onClick={() => setCameraMode(mode)}
+                          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-medium transition-all ${
+                            selected
+                              ? "border-blue-500/70 bg-blue-500/10 text-blue-400"
+                              : "border-border bg-card text-muted-foreground hover:border-blue-500/40 hover:text-foreground"
+                          }`}
+                        >
+                          {icons[mode]}
+                          {labels[mode]}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* USB / Local device */}
+                  {cameraMode === "local" && (
+                    <div className="space-y-2">
+                      <Label htmlFor={`cam-${stream.id}`} className="text-sm flex items-center gap-1.5">
+                        <Usb className="w-3.5 h-3.5 text-blue-500" /> Device Path
+                      </Label>
+                      <Input
+                        id={`cam-${stream.id}`}
+                        placeholder="/dev/video0"
+                        value={stream.cameraDevice}
+                        onChange={(e) => onUpdate(stream.id, { cameraDevice: e.target.value })}
+                        disabled={isActive}
+                        data-testid={`input-camera-${stream.id}`}
+                      />
+                      <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5 space-y-1">
+                        <p className="text-xs font-medium flex items-center gap-1.5">
+                          <Info className="w-3 h-3 text-blue-400" /> USB Webcam / V4L2
+                        </p>
+                        <ul className="space-y-0.5">
+                          <li className="text-xs text-muted-foreground">Plug webcam into the server via USB</li>
+                          <li className="text-xs text-muted-foreground">
+                            List devices: <code className="bg-background border rounded px-1">ls /dev/video*</code>
+                          </li>
+                          <li className="text-xs text-muted-foreground">Typically <code className="bg-background border rounded px-1">/dev/video0</code>, <code className="bg-background border rounded px-1">/dev/video2</code>, etc.</li>
+                        </ul>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* RTSP / IP Camera */}
+                  {cameraMode === "rtsp" && (
+                    <div className="space-y-2">
+                      <Label htmlFor={`cam-rtsp-${stream.id}`} className="text-sm flex items-center gap-1.5">
+                        <Wifi className="w-3.5 h-3.5 text-emerald-500" /> RTSP / HTTP URL
+                      </Label>
+                      <Input
+                        id={`cam-rtsp-${stream.id}`}
+                        placeholder="rtsp://admin:password@192.168.1.x:554/stream"
+                        value={stream.cameraDevice}
+                        onChange={(e) => onUpdate(stream.id, { cameraDevice: e.target.value })}
+                        disabled={isActive}
+                        data-testid={`input-camera-${stream.id}`}
+                      />
+                      <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5 space-y-1.5">
+                        <p className="text-xs font-medium flex items-center gap-1.5">
+                          <Info className="w-3 h-3 text-emerald-400" /> IP / Network Camera
+                        </p>
+                        <ul className="space-y-0.5">
+                          {[
+                            <>Hikvision / Dahua: <code className="bg-background border rounded px-1">rtsp://admin:pass@IP:554/Streaming/Channels/1</code></>,
+                            <>Reolink: <code className="bg-background border rounded px-1">rtsp://admin:pass@IP:554/h264Preview_01_main</code></>,
+                            <>Generic: <code className="bg-background border rounded px-1">rtsp://USER:PASS@IP:554/stream</code></>,
+                            "Camera and server must be on the same network",
+                          ].map((tip, i) => (
+                            <li key={i} className="text-xs text-muted-foreground">{tip}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Phone Camera */}
+                  {cameraMode === "phone" && (
+                    <div className="space-y-3">
+                      <div className="space-y-2">
+                        <Label htmlFor={`cam-phone-${stream.id}`} className="text-sm flex items-center gap-1.5">
+                          <Smartphone className="w-3.5 h-3.5 text-pink-500" /> Phone RTSP URL
+                        </Label>
+                        <Input
+                          id={`cam-phone-${stream.id}`}
+                          placeholder="rtsp://192.168.x.x:4747/video"
+                          value={stream.cameraDevice}
+                          onChange={(e) => onUpdate(stream.id, { cameraDevice: e.target.value })}
+                          disabled={isActive}
+                          data-testid={`input-camera-${stream.id}`}
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5 space-y-1">
+                          <p className="text-xs font-semibold flex items-center gap-1.5">
+                            <Smartphone className="w-3 h-3 text-green-500" /> Android
+                          </p>
+                          <ul className="space-y-0.5">
+                            <li className="text-xs text-muted-foreground">Install <strong>DroidCam</strong> or <strong>IP Webcam</strong></li>
+                            <li className="text-xs text-muted-foreground">Start the app — copy the RTSP URL shown</li>
+                            <li className="text-xs text-muted-foreground font-mono text-[10px]">rtsp://PHONE_IP:4747/video</li>
+                          </ul>
+                        </div>
+                        <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5 space-y-1">
+                          <p className="text-xs font-semibold flex items-center gap-1.5">
+                            <Smartphone className="w-3 h-3 text-gray-400" /> iPhone
+                          </p>
+                          <ul className="space-y-0.5">
+                            <li className="text-xs text-muted-foreground">Install <strong>EpocCam</strong> app</li>
+                            <li className="text-xs text-muted-foreground">Start app — use the RTSP URL shown</li>
+                            <li className="text-xs text-muted-foreground">Phone and server must be on same Wi-Fi</li>
+                          </ul>
+                        </div>
+                      </div>
+                      <CameraLinkButton streamId={stream.id} />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ── Output destinations ── */}
+              <div className="space-y-3">
+                <Label className="text-sm text-muted-foreground uppercase tracking-wide text-[10px]">Output Destinations</Label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label htmlFor={`youtube-key-${stream.id}`} className="text-sm flex items-center gap-1.5">
+                      <Youtube className="w-3.5 h-3.5 text-red-500" /> YouTube Stream Key
+                    </Label>
+                    <Input
+                      id={`youtube-key-${stream.id}`}
+                      placeholder="xxxx-xxxx-xxxx-xxxx"
+                      type="password"
+                      value={stream.youtubeStreamKey}
+                      onChange={(e) => onUpdate(stream.id, { youtubeStreamKey: e.target.value })}
+                      disabled={isActive}
+                      data-testid={`input-youtube-${stream.id}`}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor={`facebook-${stream.id}`} className="text-sm flex items-center gap-1.5">
+                      <span className="text-blue-500 font-bold text-xs">fb</span> Facebook Stream Key
+                      <span className="text-muted-foreground font-normal text-xs">(optional)</span>
+                    </Label>
+                    <Input
+                      id={`facebook-${stream.id}`}
+                      placeholder="Leave empty if not needed"
+                      type="password"
+                      value={stream.facebookRtmpUrl}
+                      onChange={(e) => onUpdate(stream.id, { facebookRtmpUrl: e.target.value })}
+                      disabled={isActive}
+                      data-testid={`input-facebook-${stream.id}`}
+                    />
+                  </div>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor={`facebook-${stream.id}`} className="text-sm">
-                    Facebook Stream Key <span className="text-muted-foreground font-normal">(optional)</span>
+                  <Label htmlFor={`tiktok-key-${stream.id}`} className="text-sm flex items-center gap-1.5">
+                    <SiTiktok className="w-3.5 h-3.5 text-pink-500" /> TikTok Stream Key
+                    <span className="text-muted-foreground font-normal text-xs">(optional)</span>
                   </Label>
                   <Input
-                    id={`facebook-${stream.id}`}
-                    placeholder="Leave empty if not needed"
+                    id={`tiktok-key-${stream.id}`}
+                    placeholder="TikTok Live Studio stream key"
                     type="password"
-                    value={stream.facebookRtmpUrl}
-                    onChange={(e) => onUpdate(stream.id, { facebookRtmpUrl: e.target.value })}
+                    value={stream.tiktokStreamKey}
+                    onChange={(e) => onUpdate(stream.id, { tiktokStreamKey: e.target.value })}
                     disabled={isActive}
-                    data-testid={`input-facebook-${stream.id}`}
+                    data-testid={`input-tiktok-key-${stream.id}`}
                   />
+                  <p className="text-xs text-muted-foreground">
+                    Get your key from <strong>TikTok Live Studio</strong> → Settings → Stream Key.
+                    Pushes to <code className="bg-muted px-1 rounded">rtmp://push.tiktokv.com/live/</code>
+                  </p>
                 </div>
               </div>
 
@@ -510,7 +569,7 @@ export function StreamCard({
               <div className="space-y-2">
                 <Label htmlFor={`channel-id-${stream.id}`} className="text-sm flex items-center gap-1.5">
                   <BarChart2 className="w-3.5 h-3.5 text-violet-500" /> YouTube Channel ID
-                  <span className="text-muted-foreground font-normal">(for live stats &amp; chat)</span>
+                  <span className="text-muted-foreground font-normal text-xs">(for live stats &amp; chat)</span>
                 </Label>
                 <Input
                   id={`channel-id-${stream.id}`}
@@ -521,7 +580,6 @@ export function StreamCard({
                 />
                 <p className="text-xs text-muted-foreground">
                   Find it at <code className="bg-muted px-1 rounded">youtube.com/@channel → About → Share → Copy channel ID</code>.
-                  Enables live subscriber count, viewer count, and chat.
                 </p>
               </div>
 

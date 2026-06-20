@@ -1,11 +1,13 @@
 export type StreamConfig = {
   id: string;
-  sourceType: "tiktok" | "youtube" | "camera";
+  sourceType: "tiktok" | "youtube" | "camera" | "xspace";
   tiktokUsername: string;
   youtubeSourceUrl: string;
   cameraDevice: string;
+  xspaceUrl: string;
   youtubeStreamKey: string;
   facebookRtmpUrl: string;
+  tiktokStreamKey: string;
   youtubeChannelId: string;
   ratio: "mobile" | "desktop";
   quality: "best" | "720p" | "480p";

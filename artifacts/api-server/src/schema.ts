@@ -2,12 +2,14 @@ import { z } from "zod";
 
 export const streamConfigSchema = z.object({
   id: z.string(),
-  sourceType: z.enum(["tiktok", "youtube", "camera"]).default("tiktok"),
+  sourceType: z.enum(["tiktok", "youtube", "camera", "xspace"]).default("tiktok"),
   tiktokUsername: z.string().default(""),
   youtubeSourceUrl: z.string().default(""),
   cameraDevice: z.string().default("/dev/video0"),
+  xspaceUrl: z.string().default(""),
   youtubeStreamKey: z.string().default(""),
   facebookRtmpUrl: z.string().default(""),
+  tiktokStreamKey: z.string().default(""),
   youtubeChannelId: z.string().default(""),
   ratio: z.enum(["mobile", "desktop"]).default("mobile"),
   quality: z.enum(["best", "720p", "480p"]).default("best"),

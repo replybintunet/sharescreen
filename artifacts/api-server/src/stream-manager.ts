@@ -414,8 +414,14 @@ function buildFFmpegArgs(
       "-i", "pipe:0",
     );
   } else if (sourceType === "camera") {
-    const isNetworkUrl = !isLocalCamera;
-    if (isNetworkUrl) {
+    // Detect network/IP cameras by URL scheme — must NOT use -f v4l2 for these
+    const isNetworkCamera =
+      inputUrl.startsWith("rtsp://") ||
+      inputUrl.startsWith("rtsps://") ||
+      inputUrl.startsWith("http://") ||
+      inputUrl.startsWith("https://") ||
+      inputUrl.startsWith("rtp://");
+    if (isNetworkCamera) {
       args.push(
         "-reconnect", "1",
         "-reconnect_streamed", "1",
@@ -427,6 +433,7 @@ function buildFFmpegArgs(
         "-i", inputUrl,
       );
     } else {
+      // Local V4L2 / avfoundation / dshow device path
       const isWin = process.platform === "win32";
       const isMac = process.platform === "darwin";
       if (isWin) {
@@ -445,6 +452,19 @@ function buildFFmpegArgs(
       "-thread_queue_size", "4096",
       "-fflags", "+genpts+discardcorrupt",
       "-i", "pipe:0",
+    );
+  } else if (sourceType === "xspace") {
+    // X Space: yt-dlp extracts the HLS audio URL; FFmpeg reads audio-only.
+    // No video track — the filter graph uses lavfi black + gradient as video.
+    args.push(
+      "-reconnect", "1",
+      "-reconnect_streamed", "1",
+      "-reconnect_on_network_error", "1",
+      "-reconnect_delay_max", "5",
+      "-rw_timeout", "10000000",
+      "-thread_queue_size", "4096",
+      "-fflags", "+genpts+discardcorrupt",
+      "-i", inputUrl,
     );
   } else {
     // TikTok HLS
@@ -535,17 +555,24 @@ function buildFFmpegArgs(
 
   // ── Filter graph ──────────────────────────────────────────────────────────
   //
-  // Video chain:
+  // Video chain (non-xspace):
   //   [0:v] live source  → scale (maintain AR, may be smaller than frame)    → [_src]
   //   [1:v] lavfi black  → base; [_src] centred on top                       → [_withvideo]
   //   [3:v] bg gradient  → semi-transparent blobs overlaid OVER video        → [_composed]
   //   [4:v] UI overlay   → chat/news/stats on top                            → [_final]
+  //
+  // Video chain (xspace — audio-only source, no [0:v]):
+  //   [1:v] lavfi black  → base                                              → [_base]
+  //   [3:v] bg gradient  → overlaid on top                                   → [_base2]
+  //   [4:v] UI overlay   → final output                                      → [_final]
   //
   // Audio chain:
   //   Source volume applied via `volume=X` filter (X from globalStreamVolume).
   //   When muted, source volume = 0 but mic pipe (pipe:5) still contributes.
   //   mic pipe is always present; silence when inactive, real PCM16 when active.
   //   isLocalCamera: source has no audio — silence fallback + mic only.
+
+  const isXSpace = sourceType === "xspace";
 
   // Mic noise reduction: highpass removes low-frequency rumble, noise gate suppresses
   // background noise between words. Applied before mixing so it doesn't affect source audio.
@@ -564,7 +591,7 @@ function buildFFmpegArgs(
       `[_rawA]aresample=async=1000[_audio]`,
     ].join(";");
   } else {
-    // Live source (TikTok / YouTube / RTSP / browser camera / break video) has audio.
+    // Live source (TikTok / YouTube / X Space / RTSP / browser camera) has audio.
     // Blend source + silence fallback, multiply by volume pipe, then mix in cleaned mic.
     audioFilter = [
       // dropout_transition=10: bridge up to 10s of source audio dropout with silence
@@ -578,35 +605,48 @@ function buildFFmpegArgs(
     ].join(";");
   }
 
-  // Scale video to fit within the output frame, then pad to full output size
-  // with transparent (alpha=0) pixels.  This makes the letterbox bars fully
-  // transparent so the gradient layer behind shows through them while the
-  // video pixels remain opaque — gradient visible in bars, not on the video.
-  // yuva420p keeps the video in YUV colour space (avoids the swscaler
-  // "deprecated pixel format / range" warning that rgba triggers on YUV sources).
-  const videoSrcFilter = [
-    `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=decrease`,
-    `pad=${scaleW}:${scaleH}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
-    `setsar=1`,
-    `format=yuva420p[_src]`,
-  ].join(",");
+  let filterGraph: string;
 
-  const filterGraph = [
-    videoSrcFilter,
-    // Gradient pipe — sits behind the video as a solid background.
-    `[3:v]format=rgba,scale=${scaleW}:${scaleH}[_bg]`,
-    // Black base + gradient on top → [_base]
-    `[1:v][_bg]overlay=0:0:format=auto[_base]`,
-    // Video (full-frame RGBA, transparent bars) over gradient.
-    // Transparent bars let the gradient colour show through;
-    // opaque video pixels cover the gradient only where the video is.
-    // eof_action=repeat: freeze last video frame when source drops (instead of
-    // black) — keeps the stream looking alive during brief reconnect gaps.
-    `[_base][_src]overlay=0:0:format=auto:eof_action=repeat[_composed]`,
-    `[4:v]scale=${scaleW}:${scaleH}[_ui]`,
-    `[_composed][_ui]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[_final]`,
-    audioFilter,
-  ].join(";");
+  if (isXSpace) {
+    // X Space is audio-only — no [0:v] exists. Build video from gradient/black only.
+    filterGraph = [
+      `[3:v]format=rgba,scale=${scaleW}:${scaleH}[_bg]`,
+      `[1:v][_bg]overlay=0:0:format=auto[_base]`,
+      `[4:v]scale=${scaleW}:${scaleH}[_ui]`,
+      `[_base][_ui]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[_final]`,
+      audioFilter,
+    ].join(";");
+  } else {
+    // Scale video to fit within the output frame, then pad to full output size
+    // with transparent (alpha=0) pixels.  This makes the letterbox bars fully
+    // transparent so the gradient layer behind shows through them while the
+    // video pixels remain opaque — gradient visible in bars, not on the video.
+    // yuva420p keeps the video in YUV colour space (avoids the swscaler
+    // "deprecated pixel format / range" warning that rgba triggers on YUV sources).
+    const videoSrcFilter = [
+      `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=decrease`,
+      `pad=${scaleW}:${scaleH}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
+      `setsar=1`,
+      `format=yuva420p[_src]`,
+    ].join(",");
+
+    filterGraph = [
+      videoSrcFilter,
+      // Gradient pipe — sits behind the video as a solid background.
+      `[3:v]format=rgba,scale=${scaleW}:${scaleH}[_bg]`,
+      // Black base + gradient on top → [_base]
+      `[1:v][_bg]overlay=0:0:format=auto[_base]`,
+      // Video (full-frame RGBA, transparent bars) over gradient.
+      // Transparent bars let the gradient colour show through;
+      // opaque video pixels cover the gradient only where the video is.
+      // eof_action=repeat: freeze last video frame when source drops (instead of
+      // black) — keeps the stream looking alive during brief reconnect gaps.
+      `[_base][_src]overlay=0:0:format=auto:eof_action=repeat[_composed]`,
+      `[4:v]scale=${scaleW}:${scaleH}[_ui]`,
+      `[_composed][_ui]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[_final]`,
+      audioFilter,
+    ].join(";");
+  }
 
   args.push("-filter_complex", filterGraph);
   args.push("-map", "[_final]");
@@ -680,10 +720,45 @@ async function resolveInputUrl(
     return { url: normaliseYouTubeUrl(input), sourceType: "youtube" };
   }
 
+  if (sourceType === "xspace") {
+    const spaceUrl = stream.xspaceUrl || "";
+    if (!spaceUrl) throw new Error("X Space URL is required");
+    // yt-dlp extracts the HLS audio URL from the X Space link.
+    // Cache it — yt-dlp extraction can take 10-20s and the URL is valid for ~10min.
+    const audioUrl = await getXSpaceAudioUrl(spaceUrl);
+    urlCache.set(stream.id, { url: audioUrl, sourceType: "xspace" as any, resolvedAt: Date.now() });
+    return { url: audioUrl, sourceType: "xspace" as any };
+  }
+
   if (!stream.tiktokUsername) throw new Error("TikTok username is required");
   const url = await getTikTokStreamUrl(stream.tiktokUsername, stream.quality || "best");
   urlCache.set(stream.id, { url, sourceType, resolvedAt: Date.now() });
   return { url, sourceType: "tiktok" };
+}
+
+async function getXSpaceAudioUrl(spaceUrl: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const ytdlp = spawn("yt-dlp", [
+      "-g",
+      "--no-playlist",
+      "-f", "bestaudio",
+      "--no-warnings",
+      spaceUrl,
+    ]);
+    let stdout = "";
+    let stderr = "";
+    ytdlp.stdout?.on("data", (d: Buffer) => { stdout += d.toString(); });
+    ytdlp.stderr?.on("data", (d: Buffer) => { stderr += d.toString(); });
+    ytdlp.on("close", (code) => {
+      const url = stdout.trim().split("\n")[0]?.trim();
+      if (code === 0 && url) {
+        resolve(url);
+      } else {
+        reject(new Error(`yt-dlp failed to extract X Space audio (code ${code}): ${stderr.slice(0, 400)}`));
+      }
+    });
+    ytdlp.on("error", (err) => reject(new Error(`yt-dlp not found: ${err.message}`)));
+  });
 }
 
 // ── Frame-stall watchdog ──────────────────────────────────────────────────────
@@ -928,8 +1003,10 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
     throw new Error("YouTube username or URL is required");
   if (sourceType === "camera" && !stream.cameraDevice && !browserCameraStreams.has(streamId))
     throw new Error("Camera device path is required (or use the browser camera link)");
-  if (!stream.youtubeStreamKey && !stream.facebookRtmpUrl)
-    throw new Error("At least one output (YouTube or Facebook) is required");
+  if (sourceType === "xspace" && !stream.xspaceUrl)
+    throw new Error("X Space URL is required");
+  if (!stream.youtubeStreamKey && !stream.facebookRtmpUrl && !stream.tiktokStreamKey)
+    throw new Error("At least one output (YouTube, Facebook, or TikTok) is required");
 
   stopStream(streamId);
 
@@ -944,6 +1021,8 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
       sendLog(streamId, `Fetching TikTok live stream for @${stream.tiktokUsername}...`);
     } else if (sourceType === "youtube") {
       sendLog(streamId, `Connecting to YouTube live via streamlink: ${stream.youtubeSourceUrl}...`);
+    } else if (sourceType === "xspace") {
+      sendLog(streamId, `Extracting X Space audio: ${stream.xspaceUrl}...`);
     } else if (browserCameraStreams.has(streamId)) {
       sendLog(streamId, `Source: Browser Camera (waiting for WebSocket stream)`);
     } else {
@@ -975,6 +1054,10 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
     if (stream.facebookRtmpUrl) {
       outputs.push(`rtmps://live-api-s.facebook.com:443/rtmp/${stream.facebookRtmpUrl}`);
       sendLog(streamId, `Output: Facebook`);
+    }
+    if (stream.tiktokStreamKey) {
+      outputs.push(`rtmp://push.tiktokv.com/live/${stream.tiktokStreamKey}`);
+      sendLog(streamId, `Output: TikTok`);
     }
 
     const ffmpegArgs = buildFFmpegArgs(stream, inputUrl, outputs, resolvedType);
