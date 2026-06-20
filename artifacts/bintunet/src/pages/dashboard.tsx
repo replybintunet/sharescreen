@@ -11,6 +11,7 @@ import { ControlRoom } from "@/components/control-room/control-room";
 import { Plus, Radio, LogOut, Wifi, WifiOff, Link, Copy, RefreshCw, X, Tv2 } from "lucide-react";
 import type { StreamConfig } from "@/types/schema";
 import { YoutubePanel } from "@/components/youtube-panel";
+import { AIAssistant } from "@/components/ai-assistant";
 
 interface ChatMessage {
   id: string;
@@ -450,6 +451,8 @@ export default function Dashboard() {
           </div>
         </div>
       </header>
+
+      <AIAssistant streams={streams} onRefreshStreams={fetchStreams} />
 
       <main className="max-w-5xl mx-auto px-4 py-6 space-y-6">
         <ControlRoom
