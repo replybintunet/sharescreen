@@ -471,10 +471,13 @@ function buildFFmpegArgs(
   }
 
   // ── Input 1: lavfi black video — the "never-dies" fallback ───────────────
+  // pixel_format=yuv420p + -color_range 1 (tv): explicit range avoids the
+  // "deprecated pixel format used, make sure you did set range correctly" warning.
   args.push(
     "-f", "lavfi",
     "-thread_queue_size", "64",
-    "-i", `color=c=black:size=${scaleW}x${scaleH}:rate=${fps}`,
+    "-color_range", "1",
+    "-i", `color=c=black:size=${scaleW}x${scaleH}:rate=${fps}:pixel_format=yuv420p`,
   );
 
   // ── Input 2: lavfi silence — audio fallback ───────────────────────────────
