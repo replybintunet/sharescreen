@@ -433,7 +433,7 @@ function buildFFmpegArgs(
   const isBrowserCamera = sourceType === "camera" && inputUrl === "__browser__";
   const isLocalCamera = !isBrowserCamera && sourceType === "camera";
 
-  const args: string[] = ["-loglevel", "info"];
+  const args: string[] = ["-loglevel", "warning"];
 
   // ── Input 0: live source (or browser camera) ──────────────────────────────
   if (isBrowserCamera) {
