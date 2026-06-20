@@ -584,13 +584,11 @@ function buildFFmpegArgs(
 
   const filterGraph = [
     videoSrcFilter,
-    // Gradient pipe: semi-transparent blobs rendered over the video.
-    // Composited ON TOP of the video so it is visible on any source (not just in bars).
+    // Gradient pipe: blobs sit BEHIND the video — never tints the video content.
     `[3:v]format=rgba,scale=${scaleW}:${scaleH}[_bg]`,
-    // Black lavfi fallback beneath video (handles brief source drop-out).
-    `[1:v][_src]overlay=0:0:format=auto:eof_action=pass[_base]`,
-    // Gradient blobs on top of video — format=auto preserves rgba alpha for correct blending.
-    `[_base][_bg]overlay=0:0:format=auto:eof_action=repeat[_composed]`,
+    // Stack: black base → gradient → video on top.
+    `[1:v][_bg]overlay=0:0:format=auto[_base]`,
+    `[_base][_src]overlay=0:0:format=auto:eof_action=pass[_composed]`,
     `[4:v]scale=${scaleW}:${scaleH}[_ui]`,
     `[_composed][_ui]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[_final]`,
     audioFilter,
