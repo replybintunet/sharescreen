@@ -121,6 +121,9 @@ export interface OverlayState {
   // ── Audio mute controls ───────────────────────────────────────────────────
   liveAudioMuted: boolean;   // mute the live source audio in the RTMP stream
   breakVideoMuted: boolean;  // mute the break video audio in the browser display
+
+  // ── Featured comment (StreamYard-style single comment highlight) ───────────
+  featuredComment: { name: string; text: string; color?: string; ts: number } | null;
 }
 
 export function defaultOverlayState(): OverlayState {
@@ -182,6 +185,7 @@ export function defaultOverlayState(): OverlayState {
     guestScale: 100,
     subChartScale: 100,
     liveAudioMuted: false,
+    featuredComment: null,
     breakVideoMuted: false,
     breakVideoUrl: "",
     breakVideoMode: "live-bg",
@@ -238,6 +242,7 @@ export class OverlayRenderer {
     subChart:  0,
     bgGrad:    0,
     qr:        0,
+    featured:  0,
   };
 
   // External frame: when set, replaces canvas rendering (used for break video decoder)
@@ -599,6 +604,12 @@ export class OverlayRenderer {
     this.alphas.subChart  = this.stepAlpha(this.alphas.subChart,  this.state.subChartActive && this.state.subChartData.length >= 2 && !!this.state.subs && !this.state.breakActive ? 1 : 0);
     this.alphas.break     = this.stepAlpha(this.alphas.break,     wantBreak);
     this.alphas.qr        = this.stepAlpha(this.alphas.qr,        this.state.qrActive && !!this.state.qrUrl ? 1 : 0);
+    const FEATURED_TTL_MS = 12_000;
+    const featuredAge = this.state.featuredComment ? now - this.state.featuredComment.ts : Infinity;
+    this.alphas.featured  = this.stepAlpha(this.alphas.featured,  this.state.featuredComment !== null && featuredAge < FEATURED_TTL_MS && !this.state.breakActive ? 1 : 0);
+    if (this.state.featuredComment && featuredAge > FEATURED_TTL_MS + 500) {
+      this.state.featuredComment = null;
+    }
 
     const { state } = this;
     this.withPanelAlpha(this.alphas.ad        * nonBreak, () => this.withScaleAt(state.adPosition, state.mobileAdPosition, state.adScale ?? 100, () => this.drawAd()));
@@ -612,6 +623,7 @@ export class OverlayRenderer {
     this.withPanelAlpha(this.alphas.subAlert,             () => this.drawSubAlert(t));
     this.withPanelAlpha(this.alphas.break,                () => this.drawBreak(t));
     this.withPanelAlpha(this.alphas.qr,                   () => this.drawQR());
+    this.withPanelAlpha(this.alphas.featured * nonBreak,  () => this.drawFeaturedComment());
 
     return this.toRawRGBA();
   }
@@ -2178,6 +2190,97 @@ export class OverlayRenderer {
         }
       }
     }
+
+    ctx.restore();
+  }
+
+  private drawFeaturedComment() {
+    const { ctx, W, H, state } = this;
+    if (!state.featuredComment) return;
+    const msg = state.featuredComment;
+
+    const isV = H > W;
+    const cardW  = Math.round(W * (isV ? 0.90 : 0.60));
+    const baseFS = Math.round(H * (isV ? 0.030 : 0.038));
+    const nameFS = Math.round(baseFS * 0.80);
+    const tagFS  = Math.round(baseFS * 0.62);
+    const padH   = Math.round(baseFS * 1.1);
+    const padV   = Math.round(baseFS * 0.7);
+    const accentW = Math.round(baseFS * 0.28);
+    const labelH  = Math.round(tagFS * 1.6);
+    const contentH = padV + nameFS + Math.round(baseFS * 0.2) + baseFS + padV;
+    const cardH    = labelH + contentH;
+
+    const x = Math.round(W * (isV ? 0.05 : 0.03));
+    const y = Math.round(H * (isV ? 0.72 : 0.75));
+
+    const accentColor = msg.color || "#ff2244";
+
+    ctx.save();
+
+    // Drop shadow
+    ctx.shadowColor = "rgba(0,0,0,0.6)";
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 4;
+
+    // Main card background
+    ctx.fillStyle = "rgba(8, 8, 18, 0.92)";
+    const r = Math.round(baseFS * 0.55);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + cardW - r, y);
+    ctx.quadraticCurveTo(x + cardW, y, x + cardW, y + r);
+    ctx.lineTo(x + cardW, y + cardH - r);
+    ctx.quadraticCurveTo(x + cardW, y + cardH, x + cardW - r, y + cardH);
+    ctx.lineTo(x + r, y + cardH);
+    ctx.quadraticCurveTo(x, y + cardH, x, y + cardH - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.shadowColor = "transparent";
+    ctx.shadowBlur = 0;
+
+    // Top label bar
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + cardW - r, y);
+    ctx.quadraticCurveTo(x + cardW, y, x + cardW, y + r);
+    ctx.lineTo(x + cardW, y + labelH);
+    ctx.lineTo(x, y + labelH);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Label text: "💬 Featured Comment"
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold ${tagFS}px sans-serif`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("💬  Featured Comment", x + padH, y + labelH / 2);
+
+    // Left accent bar (content area)
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(x, y + labelH, accentW, contentH);
+
+    // Author name
+    ctx.font = `bold ${nameFS}px sans-serif`;
+    ctx.fillStyle = accentColor;
+    ctx.textBaseline = "top";
+    ctx.fillText(msg.name, x + accentW + padH, y + labelH + padV);
+
+    // Message text — wrap to card width
+    const maxTW = cardW - accentW - padH * 2;
+    ctx.font = `${baseFS}px sans-serif`;
+    ctx.fillStyle = "#f0f0f0";
+    let txt = msg.text;
+    while (txt.length > 4 && ctx.measureText(txt).width > maxTW) {
+      txt = txt.slice(0, -4) + "…";
+    }
+    ctx.fillText(txt, x + accentW + padH, y + labelH + padV + nameFS + Math.round(baseFS * 0.2));
 
     ctx.restore();
   }

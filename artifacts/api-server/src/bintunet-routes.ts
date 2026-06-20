@@ -105,6 +105,8 @@ interface BroadcastState {
   qrTitle: string;
   qrSize: number;
   qrPosition: { x: number; y: number };
+  // Featured comment (StreamYard-style single highlighted comment)
+  featuredComment: { name: string; text: string; color?: string; ts: number } | null;
 }
 
 let broadcastState: BroadcastState = {
@@ -174,6 +176,7 @@ let broadcastState: BroadcastState = {
   qrTitle: "",
   qrSize: 160,
   qrPosition: { x: 88, y: 10 },
+  featuredComment: null,
 };
 
 const uploadDir = path.join(process.cwd(), "uploads");
@@ -616,6 +619,7 @@ export async function registerBintunetRoutes(
       qrTitle:                broadcastState.qrTitle,
       qrSize:                 broadcastState.qrSize,
       qrPosition:             broadcastState.qrPosition,
+      featuredComment:        broadcastState.featuredComment,
     });
     res.json(broadcastState);
   });

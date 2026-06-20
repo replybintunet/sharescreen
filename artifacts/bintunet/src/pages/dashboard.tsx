@@ -146,7 +146,8 @@ export default function Dashboard() {
   const [streamProcStats, setStreamProcStats] = useState<Record<string, { cpu: number; mem: number; frames?: number; uptime?: number }>>({});
   const [showInvite, setShowInvite] = useState(false);
   const [startingStreams, setStartingStreams] = useState<Set<string>>(new Set());
-  const [ytMonitor, setYtMonitor] = useState<{ url: string; label: string } | null>(null);
+  const [ytMonitor, setYtMonitor] = useState<{ url: string; label: string; streamId: string } | null>(null);
+  const [featuredMsgId, setFeaturedMsgId] = useState<string | null>(null);
   const seenChatIds = useState<Record<string, Set<string>>>(() => ({}))[0];
 
   const fetchStreams = useCallback(async () => {
@@ -349,7 +350,33 @@ export default function Dashboard() {
         <YoutubePanel
           url={ytMonitor.url}
           label={ytMonitor.label}
-          onClose={() => setYtMonitor(null)}
+          chatMessages={streamChat[ytMonitor.streamId] || []}
+          featuredId={featuredMsgId}
+          onClose={() => { setYtMonitor(null); setFeaturedMsgId(null); }}
+          onFeatureMessage={async (msg) => {
+            setFeaturedMsgId(msg.id);
+            try {
+              await fetch("/api/broadcast", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  featuredComment: { name: msg.authorName, text: msg.text, color: "#ff2244", ts: Date.now() },
+                }),
+              });
+            } catch {}
+          }}
+          onClearFeatured={async () => {
+            setFeaturedMsgId(null);
+            try {
+              await fetch("/api/broadcast", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ featuredComment: null }),
+              });
+            } catch {}
+          }}
         />
       )}
 
@@ -477,7 +504,7 @@ export default function Dashboard() {
                 onDelete={deleteStream}
                 onUpdate={updateStream}
                 onToggleMute={toggleMute}
-                onOpenMonitor={(url, label) => setYtMonitor({ url, label })}
+                onOpenMonitor={(url, label) => setYtMonitor({ url, label, streamId: stream.id })}
                 isStarting={startingStreams.has(stream.id)}
                 index={i}
               />
