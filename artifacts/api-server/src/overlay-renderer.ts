@@ -265,6 +265,8 @@ export class OverlayRenderer {
     this.W = w;
     this.H = h;
     this.state = { ...state };
+    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+    // @ts-ignore — @napi-rs/canvas types conflate Canvas and SvgCanvas; runtime is correct
     this.canvas = createCanvas(w, h);
     this.ctx = this.canvas.getContext("2d");
     // highWaterMark = 2 raw RGBA frames so the pipe always has a frame queued

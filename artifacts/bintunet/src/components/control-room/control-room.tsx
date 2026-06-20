@@ -99,6 +99,8 @@ interface BroadcastState {
   guestScale: number;
   subChartScale: number;
   globalStreamVolume: number;
+  breakVideoPanX: number;
+  breakVideoPanY: number;
   qrActive: boolean;
   qrUrl: string;
   qrTitle: string;
@@ -686,6 +688,8 @@ export function ControlRoom({ streams, streamStats, streamChat }: ControlRoomPro
     guestScale: 100,
     subChartScale: 100,
     globalStreamVolume: 100,
+    breakVideoPanX: 50,
+    breakVideoPanY: 50,
     qrActive: false,
     qrUrl: "",
     qrTitle: "",

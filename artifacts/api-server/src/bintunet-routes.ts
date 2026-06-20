@@ -830,7 +830,7 @@ export async function registerBintunetRoutes(
         guestNameActive: broadcastState.guestNameActive, guestName: broadcastState.guestName,
         globalStreamVolume: broadcastState.globalStreamVolume,
       },
-      streams: (clientStreams ?? storage.listStreams()).map((s: any) => ({
+      streams: (clientStreams ?? storage.getStreams()).map((s: any) => ({
         id: s.id, status: s.status, sourceType: s.sourceType,
         tiktokUsername: s.tiktokUsername || undefined,
         youtubeSourceUrl: s.youtubeSourceUrl || undefined,
@@ -923,7 +923,7 @@ export async function registerBintunetRoutes(
               stopStream(String(act.streamId));
               executedActions.push(`stream_stop:${act.streamId}`);
             } else if (act.action === "stream_restart" && act.streamId) {
-              restartStream(String(act.streamId)).catch(() => {});
+              restartStream(String(act.streamId));
               executedActions.push(`stream_restart:${act.streamId}`);
             } else if (act.action === "stream_mute" && act.streamId) {
               toggleMute(String(act.streamId), act.muted ?? true);
