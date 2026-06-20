@@ -492,7 +492,7 @@ function buildFFmpegArgs(
     "-f", "lavfi",
     "-thread_queue_size", "64",
     "-color_range", "1",
-    "-i", `color=c=black:size=${scaleW}x${scaleH}:rate=${fps}:pixel_format=yuv420p`,
+    "-i", `color=c=black:size=${scaleW}x${scaleH}:rate=${fps}`,
   );
 
   // ── Input 2: lavfi silence — audio fallback ───────────────────────────────
