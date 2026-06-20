@@ -347,6 +347,10 @@ export class OverlayRenderer {
     this.running = true;
     this.t0 = Date.now();
     const intervalMs = 1000 / fps;
+    // Maximum time to wait for a drain event before giving up and resuming.
+    // Without this timeout, a stalled or slow FFmpeg pipe blocks the renderer
+    // indefinitely → no new frames → stall watchdog fires → hard kill.
+    const drainTimeoutMs = intervalMs * 4;
 
     const tick = () => {
       if (!this.running) return;
@@ -354,10 +358,20 @@ export class OverlayRenderer {
       try {
         // Use external frame (break video) when available; otherwise render canvas.
         const buf = this.externalFrame !== null ? this.externalFrame : this.renderFrame();
-        // write() returns false when the OS pipe buffer to FFmpeg is full.
-        // Once() is self-removing, so listeners never accumulate.
+        // write() returns false when the OS pipe buffer to FFmpeg is full (backpressure).
+        // We wait for drain but with a hard timeout: if drain hasn't fired within
+        // drainTimeoutMs we drop this frame and resume — keeping the stall watchdog fed.
         if (!dest.write(buf)) {
+          let drained = false;
+          const drainTimeout = setTimeout(() => {
+            if (!drained && this.running) {
+              dest.removeAllListeners("drain");
+              this.timer = setTimeout(tick, intervalMs);
+            }
+          }, drainTimeoutMs);
           dest.once("drain", () => {
+            drained = true;
+            clearTimeout(drainTimeout);
             if (this.running) this.timer = setTimeout(tick, intervalMs);
           });
           return;

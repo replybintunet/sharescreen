@@ -1176,12 +1176,19 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
       handleProcessExit(streamId, code);
     });
 
-    // Startup watchdog: no frames within 90s for browser camera (needs time to connect), 60s otherwise
+    // Startup watchdog: no frames within 90s for browser camera (needs time to connect), 60s otherwise.
+    // Uses hardKillAndRestart (not stopStream) so auto-restart is honoured — stopStream would
+    // set autoRestart=false before exiting, permanently silencing a stream that just had a
+    // slow startup (e.g. TikTok URL resolution + FFmpeg init on a busy server).
     const startupTimeout = inputUrl === "__browser__" ? 90000 : 60000;
     const watchdog = setTimeout(() => {
       if (!gotFrames) {
-        sendLog(streamId, `Timeout: No frames encoded after ${startupTimeout / 1000} seconds.`);
-        stopStream(streamId);
+        sendLog(streamId, `Timeout: No frames encoded after ${startupTimeout / 1000}s — restarting...`);
+        const liveProc = activeStreams.get(streamId);
+        if (liveProc?.ffmpegProcess === ffmpegProc) {
+          // Force a fresh URL fetch: the source may have expired during the long wait.
+          hardKillAndRestart(streamId, 1000, true /* forceNewUrl */);
+        }
       }
     }, startupTimeout);
 
