@@ -535,10 +535,10 @@ function buildFFmpegArgs(
   // ── Filter graph ──────────────────────────────────────────────────────────
   //
   // Video chain:
-  //   [0:v] live source  → scale + letterbox (yuva420p with transparent bars) → [_src]
-  //   [1:v] lavfi black  → always-on base layer
-  //   [3:v] bg gradient  → overlay behind video                               → [_composed]
-  //   [4:v] UI overlay   → chat/news/stats on top                             → [_final]
+  //   [0:v] live source  → scale (maintain AR, may be smaller than frame)    → [_src]
+  //   [1:v] lavfi black  → base; [_src] centred on top                       → [_withvideo]
+  //   [3:v] bg gradient  → semi-transparent blobs overlaid OVER video        → [_composed]
+  //   [4:v] UI overlay   → chat/news/stats on top                            → [_final]
   //
   // Audio chain:
   //   Source volume applied via `volume=X` filter (X from globalStreamVolume).
@@ -585,13 +585,13 @@ function buildFFmpegArgs(
 
   const filterGraph = [
     videoSrcFilter,
-    // Gradient pipe — fully opaque, sits behind the video.
+    // Centre video on black base — letterbox bars stay black here.
+    `[1:v][_src]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2:eof_action=pass[_withvideo]`,
+    // Gradient blobs composited OVER the video with alpha blending.
+    // Semi-transparent blobs (alpha 0–0.72) let the video show through while
+    // tinting corners/edges with colour — visible even when video fills the frame.
     `[3:v]format=rgba,scale=${scaleW}:${scaleH}[_bg]`,
-    // Stack: black base → gradient.
-    `[1:v][_bg]overlay=0:0:format=auto[_base]`,
-    // Centre video over gradient — no alpha tricks; the gradient shows naturally
-    // in the letterbox bars (top/bottom or left/right) not covered by the video.
-    `[_base][_src]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2:eof_action=pass[_composed]`,
+    `[_withvideo][_bg]overlay=0:0:format=auto[_composed]`,
     `[4:v]scale=${scaleW}:${scaleH}[_ui]`,
     `[_composed][_ui]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[_final]`,
     audioFilter,
@@ -1089,9 +1089,20 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
           return;
         }
 
+        if (trimmed.includes("Too many failure for output")) {
+          // Permanent RTMP failure — tee muxer gave up on the output entirely.
+          // FFmpeg keeps running but sends nothing to YouTube/Facebook → black stream.
+          // Must restart to re-establish the RTMP connection.
+          sendLog(streamId, `[ffmpeg] RTMP output permanently dropped — restarting to reconnect...`);
+          const proc = activeStreams.get(streamId);
+          if (proc?.ffmpegProcess === ffmpegProc) {
+            hardKillAndRestart(streamId, 2000);
+          }
+          return;
+        }
+
         if (
           trimmed.includes("Ignoring failure for output") ||
-          trimmed.includes("Too many failure for output") ||
           trimmed.includes("RTMP_SendPacket") ||
           trimmed.includes("Error writing trailer") ||
           trimmed.includes("Broken pipe")
