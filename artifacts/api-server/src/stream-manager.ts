@@ -158,7 +158,6 @@ interface StreamProcess {
   uiRenderer?: OverlayRenderer;
   micPipe?: MicAudioPipe;
   volumePipe?: VolumeControlPipe; // f32le gain signal to FFmpeg pipe:6 (no-restart volume/mute)
-  breakDecoder?: ChildProcess;   // secondary FFmpeg decoding break video → pipe:4 RGBA frames
   muted: boolean;
   autoRestart: boolean;
   watchdog?: NodeJS.Timeout;
@@ -271,14 +270,13 @@ export function updateStreamOverlays(patch: Partial<OverlayState>) {
   const nowBreakVideoPanX = currentOverlayState.breakVideoPanX ?? 50;
   const nowBreakVideoPanY = currentOverlayState.breakVideoPanY ?? 50;
 
-  // ── Break video transitions — secondary FFmpeg decoder (NO stream reconnection) ──
-  // ONLY activates when breakStyle === "Video Play". Other styles (Countdown, Wave,
-  // Glass, etc.) render exclusively via the canvas — starting the decoder for them
-  // would override their canvas frames with the external frame buffer.
+  // ── Break video transitions — single FFmpeg process restart approach ──────────
+  // "Video Play" style: break video becomes the main FFmpeg input via breakVideoOverrides.
+  // The main FFmpeg is fast-restarted (keepStatus=true so UI stays "streaming").
+  // Other styles (Countdown, Wave, Glass, etc.) render via canvas — no restart needed.
   const nowBreakStyle = currentOverlayState.breakStyle;
   const isVideoPlayStyle = nowBreakStyle === "Video Play" || nowBreakStyle === "Video";
 
-  // Restart decoder when URL, mode, or pan values change (mode/pan are baked into the FFmpeg filter)
   const breakVideoChanged =
     isVideoPlayStyle &&
     (nowBreakActive && nowBreakVideoUrl) &&
@@ -291,61 +289,47 @@ export function updateStreamOverlays(patch: Partial<OverlayState>) {
 
   if (breakVideoChanged) {
     const streamIds = [...activeStreams.keys()];
-    const mode = currentOverlayState.breakVideoMode ?? "live-bg";
     const isHTTP = nowBreakVideoUrl.startsWith("http://") || nowBreakVideoUrl.startsWith("https://");
 
-    const startDecoderOnAll = (resolvedUrl: string) => {
-      const px = currentOverlayState.breakVideoPanX ?? 50;
-      const py = currentOverlayState.breakVideoPanY ?? 50;
+    // Apply resolved URL as main FFmpeg input and fast-restart all active streams
+    const applyBreakToAll = (resolvedUrl: string) => {
+      if (!currentOverlayState.breakActive || currentOverlayState.breakVideoUrl !== nowBreakVideoUrl) {
+        logger.info({ resolvedUrl }, "Break video: ready but break no longer active — skipping");
+        return;
+      }
       streamIds.forEach((id) => {
-        if (activeStreams.has(id)) startBreakDecoder(id, resolvedUrl, mode, px, py);
+        breakVideoOverrides.set(id, resolvedUrl);
+        sendLog(id, `Break video: switching input (brief reconnect)…`);
+        if (activeStreams.has(id)) hardKillAndRestart(id, 200, false, true);
       });
     };
 
     if (isHTTP && isYouTubeUrl(nowBreakVideoUrl)) {
       const ytUrl = nowBreakVideoUrl;
-
-      const applyVideo = (pathOrUrl: string, forceLoop = false) => {
-        if (currentOverlayState.breakActive && currentOverlayState.breakVideoUrl === ytUrl) {
-          const px = currentOverlayState.breakVideoPanX ?? 50;
-          const py = currentOverlayState.breakVideoPanY ?? 50;
-          logger.info({ pathOrUrl, forceLoop }, "Break video: ready, starting decoder");
-          streamIds.forEach((id) => sendLog(id, `Break video: starting playback`));
-          streamIds.forEach((id) => {
-            if (activeStreams.has(id)) startBreakDecoder(id, pathOrUrl, mode, px, py, forceLoop);
-          });
-        } else {
-          logger.info({ pathOrUrl }, "Break video: ready but break no longer active — skipping");
-        }
-      };
-
-      // Phase 1 — try HLS streaming (fast; works when URL is a YouTube live stream)
       logger.info({ url: ytUrl }, "Break video: resolving YouTube URL (trying live HLS first)");
       streamIds.forEach((id) => sendLog(id, `Break video: resolving YouTube URL…`));
       getYouTubeStreamUrl(ytUrl)
         .then((streamUrl) => {
-          logger.info({ streamUrl }, "Break video: got live HLS URL — using streaming mode");
-          streamIds.forEach((id) => sendLog(id, `Break video: live stream detected — starting playback`));
-          applyVideo(streamUrl, false);
+          logger.info({ streamUrl }, "Break video: got live HLS URL");
+          streamIds.forEach((id) => sendLog(id, `Break video: live stream detected — starting`));
+          applyBreakToAll(streamUrl);
         })
         .catch(() => {
-          // Phase 2 — not a live stream; try getting the direct CDN video URL (instant, no download)
           logger.info({ url: ytUrl }, "Break video: not a live stream, trying direct CDN URL");
           streamIds.forEach((id) => sendLog(id, `Break video: fetching direct video URL…`));
           getYouTubeVideoDirectUrl(ytUrl)
             .then((cdnUrl) => {
-              logger.info("Break video: got direct CDN URL — starting looping playback");
-              streamIds.forEach((id) => sendLog(id, `Break video: URL resolved — starting playback`));
-              applyVideo(cdnUrl, true); // forceLoop=true: CDN URLs support seek/loop
+              logger.info("Break video: got direct CDN URL");
+              streamIds.forEach((id) => sendLog(id, `Break video: URL resolved — starting`));
+              applyBreakToAll(cdnUrl);
             })
             .catch((cdnErr) => {
-              // Phase 3 — CDN URL also failed (restricted/private); fall back to full download
               logger.warn({ err: cdnErr.message }, "Break video: CDN URL failed, falling back to download");
               streamIds.forEach((id) => sendLog(id, `Break video: ${cdnErr.message.includes("cookies") ? cdnErr.message : "downloading video (may take 1–2 min on first load, cached after)…"}`));
               downloadYouTubeVideoToTemp(ytUrl, (msg) => {
                 streamIds.forEach((id) => sendLog(id, `Break video: ${msg}`));
               })
-                .then((filePath) => applyVideo(filePath, false))
+                .then((filePath) => applyBreakToAll(filePath))
                 .catch((dlErr) => {
                   logger.error({ err: dlErr.message }, "Break video: all strategies failed");
                   streamIds.forEach((id) => sendLog(id, `Break video error: ${dlErr.message}`));
@@ -353,37 +337,37 @@ export function updateStreamOverlays(patch: Partial<OverlayState>) {
             });
         });
     } else if (isHTTP) {
-      logger.info({ url: nowBreakVideoUrl }, "Break video: starting decoder (HTTP source)");
-      startDecoderOnAll(nowBreakVideoUrl);
+      logger.info({ url: nowBreakVideoUrl }, "Break video: switching to HTTP source");
+      applyBreakToAll(nowBreakVideoUrl);
     } else {
-      // Local upload — resolve absolute path from uploads directory
       const filename = path.basename(nowBreakVideoUrl.replace(/^\/api\/uploads\//, ""));
       const filePath = path.join(process.cwd(), "uploads", filename);
       if (fs.existsSync(filePath)) {
-        logger.info({ filePath }, "Break video: starting decoder (local file)");
-        startDecoderOnAll(filePath);
+        logger.info({ filePath }, "Break video: switching to local file");
+        applyBreakToAll(filePath);
       } else {
         logger.warn({ filePath }, "Break video file not found on disk");
         streamIds.forEach((id) => sendLog(id, `Break video: file not found — ${filename}`));
       }
     }
   } else if (breakJustEnded) {
-    // Break ended — stop secondary decoders only if Video Play was active.
-    // For other styles the decoder was never started, so there's nothing to stop.
-    const streamIds = [...activeStreams.keys()];
+    // Break ended — clear overrides and restart all streams that had a break active
+    const streamIds = [...activeStreams.keys()].filter((id) => breakVideoOverrides.has(id));
     streamIds.forEach((id) => {
       breakVideoOverrides.delete(id);
-      stopBreakDecoder(id); // no-op if decoder wasn't running
+      sendLog(id, `Break ended — resuming live source`);
+      if (activeStreams.has(id)) hardKillAndRestart(id, 200, true, true);
     });
-    logger.info("Break ended — secondary decoders stopped, UI renderer resumed");
+    if (streamIds.length > 0) logger.info("Break ended — live sources resumed");
   } else if (nowBreakActive && !isVideoPlayStyle) {
-    // Style changed away from Video Play while break is active — stop any running decoder
-    // so the canvas (Countdown/Wave/etc.) is no longer overridden by external frames.
-    const streamIds = [...activeStreams.keys()];
-    const anyRunning = streamIds.some((id) => !!activeStreams.get(id)?.breakDecoder);
-    if (anyRunning) {
-      streamIds.forEach((id) => stopBreakDecoder(id));
-      logger.info({ nowBreakStyle }, "Break style changed away from Video Play — decoder stopped");
+    // Style changed away from Video Play while break active — clear any override and restart
+    const streamIds = [...activeStreams.keys()].filter((id) => breakVideoOverrides.has(id));
+    if (streamIds.length > 0) {
+      streamIds.forEach((id) => {
+        breakVideoOverrides.delete(id);
+        if (activeStreams.has(id)) hardKillAndRestart(id, 200, true, true);
+      });
+      logger.info({ nowBreakStyle }, "Break style changed away from Video Play — reverted to live source");
     }
   }
 
@@ -542,12 +526,14 @@ function buildFFmpegArgs(
   );
 
   // ── Input 3: background gradient raw-RGBA pipe (fd 3) ────────────────────
+  // thread_queue_size=8: at 5fps each frame is ~3.7MB; 8 frames = 30MB max queue.
+  // 512 (the old value) would allocate ~1.9GB and trigger the OOM killer (SIGKILL).
   args.push(
     "-f", "rawvideo",
     "-pix_fmt", "rgba",
     "-video_size", `${scaleW}x${scaleH}`,
-    "-framerate", "10",
-    "-thread_queue_size", "512",
+    "-framerate", "5",
+    "-thread_queue_size", "8",
     "-i", "pipe:3",
   );
 
@@ -556,8 +542,8 @@ function buildFFmpegArgs(
     "-f", "rawvideo",
     "-pix_fmt", "rgba",
     "-video_size", `${scaleW}x${scaleH}`,
-    "-framerate", "10",
-    "-thread_queue_size", "512",
+    "-framerate", "5",
+    "-thread_queue_size", "8",
     "-i", "pipe:4",
   );
 
@@ -636,7 +622,7 @@ function buildFFmpegArgs(
   }
 
   // Live source is always letterboxed — no cropping, transparent bars let gradient show through.
-  // Break video is handled as a pipe:4 overlay (startBreakDecoder), not by changing input 0.
+  // Break video is handled via breakVideoOverrides — it replaces input 0 on a fast restart.
   const videoSrcFilter = `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=decrease,format=yuva420p,pad=${scaleW}:${scaleH}:(ow-iw)/2:(oh-ih)/2:color=black@0.0,setsar=1[_src]`;
 
   const filterGraph = [
@@ -765,208 +751,10 @@ function cleanupStreamProc(streamId: string, proc: StreamProcess) {
   if (proc.volumePipe) {
     proc.volumePipe.stop();
   }
-  if (proc.breakDecoder) {
-    try { proc.breakDecoder.kill("SIGKILL"); } catch {}
-    proc.breakDecoder = undefined;
-  }
   browserCameraPipes.delete(streamId);
   browserCameraBuffers.delete(streamId);
 }
 
-// ── Break video decoder ────────────────────────────────────────────────────────
-// Spawns a secondary FFmpeg that decodes the break video to raw RGBA frames at 10fps
-// and pipes them to the uiRenderer (pipe:4). The live stream (main FFmpeg) is never
-// restarted — no reconnection, no viewer drop.
-//
-// The break video is letterboxed (scale=decrease + pad) with transparent bars so the
-// gradient background (pipe:3) shows through the empty areas around the video.
-function startBreakDecoder(streamId: string, videoPath: string, mode = "live-bg", panX = 50, panY = 50, forceLoop = false, restartCount = 0) {
-  const proc = activeStreams.get(streamId);
-  if (!proc?.uiRenderer) {
-    logger.warn({ streamId }, "startBreakDecoder: no active stream or uiRenderer found");
-    sendLog(streamId, "Break video: stream not active yet — start the stream first");
-    return;
-  }
-
-  const stream = storage.getStream(streamId);
-  const isVertical = stream?.ratio === "mobile";
-  const isHDQuality = stream?.quality === "best" || stream?.quality === "720p";
-  const w = isVertical ? (isHDQuality ? 720 : 480) : (isHDQuality ? 1280 : 854);
-  const h = isVertical ? (isHDQuality ? 1280 : 854) : (isHDQuality ? 720 : 480);
-  const frameBytes = w * h * 4;
-
-  // Stop any existing decoder first
-  if (proc.breakDecoder) {
-    try { proc.breakDecoder.kill("SIGKILL"); } catch {}
-    proc.breakDecoder = undefined;
-  }
-
-  // fullscreen mode: black opaque bars (break video fully covers what's behind)
-  // live-bg / gradient-bg: transparent bars so live video or gradient shows through
-  const barColor = mode === "fullscreen" ? "black" : "0x00000000";
-
-  // Pre-fill with a black/transparent frame immediately so the UI overlay
-  // shows something right away before the first decoded frame arrives.
-  // barColor=="black" (fullscreen mode) → opaque black; transparent otherwise.
-  const placeholderPixel = mode === "fullscreen"
-    ? Buffer.from([0, 0, 0, 255])
-    : Buffer.from([0, 0, 0, 0]);
-  const placeholder = Buffer.alloc(frameBytes);
-  for (let i = 0; i < frameBytes; i += 4) placeholderPixel.copy(placeholder, i);
-  proc.uiRenderer.setExternalFrame(placeholder);
-
-  const isHttpSrc = videoPath.startsWith("http://") || videoPath.startsWith("https://");
-  // HLS/DASH streams are non-seekable; regular HTTP video files (mp4, webm, etc.) are seekable.
-  const isHlsSrc = isHttpSrc && /\.m3u8|\.mpd/i.test(videoPath);
-
-  // Build decoder args. Use -re to rate-limit to real-time — this prevents the frame
-  // buffer from filling faster than the 10fps renderer can consume, which caused stutters.
-  // Local files loop via -stream_loop -1. HTTP sources are restarted on exit (see below)
-  // because -stream_loop doesn't work reliably on non-seekable HTTP streams.
-  const decoderArgs: string[] = [];
-
-  // Give FFmpeg a generous probe budget so it can identify formats that have a slow
-  // initial header (e.g. large MP4 moov atoms, DASH manifests).
-  decoderArgs.push("-probesize", "20M", "-analyzeduration", "10M");
-
-  if (isHttpSrc) {
-    // Always reconnect on network errors.
-    decoderArgs.push(
-      "-reconnect", "1",
-      "-reconnect_on_network_error", "1",
-      "-reconnect_delay_max", "5",
-    );
-    if (isHlsSrc) {
-      // HLS/DASH: non-seekable — use reconnect_streamed (safe for live manifests).
-      decoderArgs.push("-reconnect_streamed", "1");
-    }
-    // For regular HTTP video files (MP4, WebM, etc.) do NOT use -reconnect_streamed —
-    // it prevents FFmpeg from seeking, which breaks moov-atom parsing and looping.
-  } else {
-    // Local files support seeking — loop natively at the demuxer level.
-    decoderArgs.push("-stream_loop", "-1");
-  }
-
-  // Choose scale strategy based on mode:
-  //
-  //   fullscreen  — scale to COVER (force_original_aspect_ratio=increase) then
-  //                 centre-crop with panX/panY.  The opaque black bg pipe hides
-  //                 the live feed completely.
-  //
-  //   live-bg /   — scale to FIT (force_original_aspect_ratio=decrease) then
-  //   gradient-bg   pad the remaining space with transparent pixels.  The bg
-  //                 pipe (transparent or gradient) shows through the bars.
-  //
-  // trunc(x/2)*2 ensures even pixel dimensions — rawvideo rejects odd sizes.
-  const scaleExpr = mode === "fullscreen"
-    ? `scale=w=${w}:h=${h}:force_original_aspect_ratio=increase:flags=lanczos,` +
-      `crop=${w}:${h}:` +
-        `trunc((iw-${w})*${panX}/100/2)*2:` +
-        `trunc((ih-${h})*${panY}/100/2)*2,` +
-      `setsar=1,format=rgba`
-    : `scale=w=${w}:h=${h}:force_original_aspect_ratio=decrease:flags=lanczos,` +
-      `pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=0x00000000,` +
-      `setsar=1,format=rgba`;
-
-  decoderArgs.push(
-    "-re",
-    "-i", videoPath,
-    "-vf", scaleExpr,
-    "-f", "rawvideo",
-    "-pix_fmt", "rgba",
-    "-r", "10",
-    "-an",
-    "-max_muxing_queue_size", "512",
-    "pipe:1",
-  );
-
-  const decoder = spawn("ffmpeg", decoderArgs, { stdio: ["ignore", "pipe", "pipe"] });
-
-  let accumulated = Buffer.alloc(0);
-  let firstFrameSent = false;
-
-  decoder.stdout?.on("data", (chunk: Buffer) => {
-    accumulated = Buffer.concat([accumulated, chunk]);
-    while (accumulated.length >= frameBytes) {
-      // Make a copy so the slice is not tied to a large accumulated buffer
-      const frame = Buffer.from(accumulated.subarray(0, frameBytes));
-      accumulated = accumulated.subarray(frameBytes);
-      // Safety cap: keep at most 20 frames of lookahead (with -re this rarely triggers)
-      if (accumulated.length > frameBytes * 20) {
-        accumulated = accumulated.subarray(accumulated.length - frameBytes * 20);
-      }
-      proc.uiRenderer?.setExternalFrame(frame);
-      if (!firstFrameSent) {
-        firstFrameSent = true;
-        sendLog(streamId, `Break video: first frame decoded — now composited into stream`);
-      }
-    }
-  });
-
-  // Surface real errors from FFmpeg decoder stderr to the stream log panel
-  let stderrBuf = "";
-  decoder.stderr?.on("data", (d: Buffer) => {
-    stderrBuf += d.toString();
-    const lines = stderrBuf.split("\n");
-    stderrBuf = lines.pop() ?? "";
-    for (const line of lines) {
-      const l = line.toLowerCase();
-      if (l.includes("error") || l.includes("no such file") || l.includes("invalid data") || l.includes("could not")) {
-        sendLog(streamId, `Break decoder: ${line.trim().slice(0, 180)}`);
-      }
-    }
-  });
-
-  decoder.on("exit", (code, signal) => {
-    if (signal === "SIGKILL") return; // Intentional kill — no action needed
-
-    const currentProc = activeStreams.get(streamId);
-    if (currentProc?.breakDecoder !== decoder) return; // A newer decoder replaced this one
-
-    if (isHttpSrc) {
-      // HTTP sources can't use -stream_loop; restart on natural end to simulate looping.
-      // Limit retries: if it fails quickly many times in a row, the URL is broken.
-      const MAX_RESTARTS = 5;
-      if (restartCount >= MAX_RESTARTS) {
-        logger.error({ streamId, restartCount }, "Break video: too many rapid restarts — URL may be broken or expired");
-        sendLog(streamId, `Break video stopped: the URL failed after ${MAX_RESTARTS} attempts. Try again or use a different video.`);
-        currentProc.breakDecoder = undefined;
-        currentProc.uiRenderer?.setExternalFrame(null);
-        return;
-      }
-
-      // Back off longer after rapid failures (code !== 0 means error, not natural end)
-      const delay = code !== 0 ? Math.min(200 * Math.pow(2, restartCount), 4000) : 200;
-      logger.info({ streamId, code, restartCount, delay }, "Break video HTTP source ended — restarting decoder to loop");
-      setTimeout(() => {
-        const p = activeStreams.get(streamId);
-        if (p?.breakDecoder === decoder) {
-          startBreakDecoder(streamId, videoPath, mode, panX, panY, forceLoop, code !== 0 ? restartCount + 1 : 0);
-        }
-      }, delay);
-      return;
-    }
-
-    if (code !== 0 && code !== null) {
-      logger.warn({ streamId, code }, "Break video decoder exited unexpectedly");
-      sendLog(streamId, `Break decoder stopped unexpectedly (exit ${code}) — check file/URL is valid`);
-    }
-  });
-
-  proc.breakDecoder = decoder;
-  sendLog(streamId, `Break video: decoder started (mode: ${mode}) — no stream reconnection`);
-}
-
-function stopBreakDecoder(streamId: string) {
-  const proc = activeStreams.get(streamId);
-  if (!proc) return;
-  if (proc.breakDecoder) {
-    try { proc.breakDecoder.kill("SIGKILL"); } catch {}
-    proc.breakDecoder = undefined;
-  }
-  proc.uiRenderer?.setExternalFrame(null);
-  sendLog(streamId, `Break ended — live source resumed (no reconnection)`);
-}
 
 export async function startStream(streamId: string, reuseUrl = false, keepStatus = false) {
   const stream = storage.getStream(streamId);
@@ -1057,8 +845,11 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
     uiPipe.on("error", () => {});
     micPipe5.on("error", () => {});
 
-    bgRenderer.startWritingTo(bgPipe, 10);
-    uiRenderer.startWritingTo(uiPipe, 10);
+    // 5fps matches the declared -framerate on pipe:3 and pipe:4.
+    // Lower rate prevents OOM: each 1280×720 RGBA frame is ~3.7MB;
+    // 5fps × 2 pipes = ~37MB/s vs 10fps × 2 = ~74MB/s through Node.js.
+    bgRenderer.startWritingTo(bgPipe, 5);
+    uiRenderer.startWritingTo(uiPipe, 5);
 
     // Mic audio pipe: continuously writes PCM16 silence (or real mic audio) to pipe:5
     const micPipe = new MicAudioPipe();
@@ -1308,10 +1099,12 @@ function handleProcessExit(streamId: string, code: number | null) {
       }
     }, delay);
   } else {
+    // Keep the stream card in the control room with "error" status.
+    // The user can see what happened, restart manually, or delete it.
+    // (Old behaviour deleted the stream entirely, which wiped the control room card.)
     clearCameraLink(streamId);
-    broadcastStream(streamId, "chat_clear", {});
-    storage.deleteStream(streamId);
-    broadcast({ type: "deleted", streamId, data: {} });
+    sendStatus(streamId, "error");
+    sendLog(streamId, `Stream stopped unexpectedly. Click Restart to try again.`);
   }
 }
 
