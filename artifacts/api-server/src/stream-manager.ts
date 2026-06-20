@@ -388,7 +388,9 @@ function buildFFmpegArgs(
   const isBrowserCamera = sourceType === "camera" && inputUrl === "__browser__";
   const isLocalCamera = !isBrowserCamera && sourceType === "camera";
 
-  const args: string[] = ["-loglevel", "warning"];
+  // -stats forces frame=... progress output even with -loglevel warning.
+  // FFmpeg 7 silently suppresses progress when loglevel < info unless -stats is explicit.
+  const args: string[] = ["-loglevel", "warning", "-stats"];
 
   // ── Input 0: live source (or browser camera) ──────────────────────────────
   if (isBrowserCamera) {
@@ -605,7 +607,7 @@ function buildFFmpegArgs(
     "-keyint_min", String(fps * 2),
     "-sc_threshold", "0",
     "-r", String(fps),
-    "-vsync", "cfr",
+    "-fps_mode", "cfr",
     "-flags", "+global_header",
   );
 
@@ -981,6 +983,7 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
 
           if (!gotFrames) {
             gotFrames = true;
+            logger.info({ streamId }, "FFmpeg producing frames — stream is live");
             sendLog(streamId, `Streaming! Encoding and forwarding frames...`);
             sendStatus(streamId, "streaming");
 
@@ -1063,6 +1066,8 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
           trimmed === ""
         ) return;
 
+        // Log FFmpeg warnings/errors to pino so they appear in workflow logs
+        logger.warn({ streamId, ffmpeg: trimmed }, "FFmpeg stderr");
         sendLog(streamId, `[ffmpeg] ${trimmed}`);
       });
     });
