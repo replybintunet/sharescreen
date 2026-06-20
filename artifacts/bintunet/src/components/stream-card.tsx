@@ -35,7 +35,7 @@ interface StreamCardProps {
   stream: StreamConfig;
   logs: string[];
   stats: { subs: string | null; viewers: string | null; hasChat: boolean } | null;
-  procStats?: { cpu: number; mem: number };
+  procStats?: { cpu: number; mem: number; frames?: number; uptime?: number };
   chatMessages: ChatMessage[];
   onStart: (id: string) => void;
   onStop: (id: string) => void;

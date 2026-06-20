@@ -1,0 +1,4 @@
+- [FFmpeg -stats flag](ffmpeg-stats-flag.md) — FFmpeg 7 suppresses frame= output with -loglevel warning unless -stats is explicit; required for watchdog.
+- [FFmpeg version compat](ffmpeg-compat.md) — Use -fps_mode cfr not -vsync cfr in FFmpeg 7+.
+- [Break decoder errors](break-decoder-errors.md) — Decoder stderr was silenced; now uses -loglevel error + logs to stream. HTTP needs -tls_verify 0 + timeout.
+- [proc_stats frame count](proc-stats-frames.md) — lastFrameCount was closure-local; must write to StreamProcess.lastFrameCount from stderr handler so polling can broadcast it.

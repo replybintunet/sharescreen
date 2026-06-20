@@ -167,6 +167,8 @@ interface StreamProcess {
   inputUrl?: string;
   sourceType?: string;
   urlExpired?: boolean;
+  lastFrameCount?: number;        // most-recent frame count from FFmpeg -stats output
+  streamStartTime?: number;       // unix ms when stream reached "streaming" status
 }
 
 // ── URL cache: reuse recently resolved URLs to skip 20-35s re-resolution on restart ──
@@ -730,13 +732,21 @@ function startBreakDecoder(
   ].join(",");
 
   const isHttp = videoUrl.startsWith("http://") || videoUrl.startsWith("https://");
+  const isHttps = videoUrl.startsWith("https://");
   const inputArgs: string[] = isHttp
-    ? ["-stream_loop", "-1", "-reconnect", "1", "-reconnect_streamed", "1",
-       "-reconnect_on_network_error", "1", "-reconnect_delay_max", "5"]
+    ? [
+        "-stream_loop", "-1",
+        "-reconnect", "1",
+        "-reconnect_streamed", "1",
+        "-reconnect_on_network_error", "1",
+        "-reconnect_delay_max", "5",
+        "-rw_timeout", "15000000",
+        ...(isHttps ? ["-tls_verify", "0"] : []),
+      ]
     : ["-stream_loop", "-1"];
 
   const decoderArgs = [
-    "-loglevel", "quiet",
+    "-loglevel", "error",
     "-re",           // real-time rate: prevents reading far ahead of the renderer
     ...inputArgs,
     "-i", videoUrl,
@@ -753,8 +763,13 @@ function startBreakDecoder(
 
   const frameSize = outW * outH * 4;
   let accumulated = Buffer.allocUnsafe(0);
+  let decoderGotFrames = false;
 
   decoder.stdout?.on("data", (chunk: Buffer) => {
+    if (!decoderGotFrames) {
+      decoderGotFrames = true;
+      sendLog(streamId, "Break video: playing ✓");
+    }
     accumulated = Buffer.concat([accumulated, chunk]);
     while (accumulated.length >= frameSize) {
       const frame = accumulated.subarray(0, frameSize);
@@ -769,7 +784,19 @@ function startBreakDecoder(
     }
   });
 
-  decoder.stderr?.on("data", () => {}); // suppress decoder stderr noise
+  // Log decoder errors so the user can see why a URL failed
+  let decoderErrBuf = "";
+  decoder.stderr?.on("data", (chunk: Buffer) => {
+    decoderErrBuf += chunk.toString();
+    const lines = decoderErrBuf.split("\n");
+    decoderErrBuf = lines.pop() ?? "";
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t) continue;
+      logger.warn({ streamId, decoder: t }, "Break decoder stderr");
+      sendLog(streamId, `Break video error: ${t}`);
+    }
+  });
 
   decoder.on("exit", () => {
     const currentProc = activeStreams.get(streamId);
@@ -821,7 +848,10 @@ function startProcStatsPolling(streamId: string, pid: number): NodeJS.Timeout {
       const cpu = parseFloat(parts[0]);
       const mem = Math.round(parseInt(parts[1], 10) / 1024); // KB → MB
       if (!isNaN(cpu) && !isNaN(mem)) {
-        broadcastStream(streamId, "proc_stats", { cpu, mem });
+        const proc = activeStreams.get(streamId);
+        const frames = proc?.lastFrameCount ?? 0;
+        const uptime = proc?.streamStartTime ? Math.floor((Date.now() - proc.streamStartTime) / 1000) : 0;
+        broadcastStream(streamId, "proc_stats", { cpu, mem, frames, uptime });
       }
     });
   }, 3000);
@@ -979,13 +1009,20 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
 
         if (trimmed.startsWith("frame=") || trimmed.startsWith("size=")) {
           const frameMatch = trimmed.match(/frame=\s*(\d+)/);
-          if (frameMatch) lastFrameCount = parseInt(frameMatch[1]);
+          if (frameMatch) {
+            lastFrameCount = parseInt(frameMatch[1]);
+            const currentProc = activeStreams.get(streamId);
+            if (currentProc) currentProc.lastFrameCount = lastFrameCount;
+          }
 
           if (!gotFrames) {
             gotFrames = true;
             logger.info({ streamId }, "FFmpeg producing frames — stream is live");
             sendLog(streamId, `Streaming! Encoding and forwarding frames...`);
             sendStatus(streamId, "streaming");
+
+            const liveProc = activeStreams.get(streamId);
+            if (liveProc) liveProc.streamStartTime = Date.now();
 
             const camUrl = cameraLinks.get(streamId);
             if (camUrl) broadcastStream(streamId, "camera_link", { url: camUrl });
@@ -1001,8 +1038,7 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
                 }
               },
             );
-            const currentProc = activeStreams.get(streamId);
-            if (currentProc) currentProc.stallWatchdog = stallWatchdog;
+            if (liveProc) liveProc.stallWatchdog = stallWatchdog;
           }
 
           const now = Date.now();

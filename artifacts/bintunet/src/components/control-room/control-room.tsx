@@ -112,6 +112,7 @@ interface ControlRoomProps {
   streams: Stream[];
   streamStats: Record<string, StreamStats>;
   streamChat: Record<string, ChatMessage[]>;
+  streamProcStats?: Record<string, { cpu: number; mem: number; frames?: number; uptime?: number }>;
 }
 
 type Tab = "news" | "ads" | "break" | "chat" | "stats" | "subs" | "bg" | "alerts" | "mic" | "qr";
@@ -651,7 +652,7 @@ function BreakPanel({
 
 // ── Main component ──────────────────────────────────────────────────────────
 
-export function ControlRoom({ streams, streamStats, streamChat }: ControlRoomProps) {
+export function ControlRoom({ streams, streamStats, streamChat, streamProcStats = {} }: ControlRoomProps) {
   const [activeTab, setActiveTab] = useState<Tab>("stats");
   const [collapsed, setCollapsed] = useState(false);
   const [editMode, setEditMode] = useState<EditMode>("desktop");
@@ -1065,7 +1066,7 @@ export function ControlRoom({ streams, streamStats, streamChat }: ControlRoomPro
 
           {/* ── STATS ── */}
           {activeTab === "stats" && (
-            <StatsPanel streams={activeStreams} streamStats={streamStats} />
+            <StatsPanel streams={activeStreams} streamStats={streamStats} procStats={streamProcStats} />
           )}
 
           {/* ── SUBS OVERLAY ── */}

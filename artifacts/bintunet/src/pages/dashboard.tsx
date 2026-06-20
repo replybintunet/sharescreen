@@ -142,7 +142,7 @@ export default function Dashboard() {
   const [streamLogs, setStreamLogs] = useState<Record<string, string[]>>({});
   const [streamStats, setStreamStats] = useState<Record<string, StreamStats>>({});
   const [streamChat, setStreamChat] = useState<Record<string, ChatMessage[]>>({});
-  const [streamProcStats, setStreamProcStats] = useState<Record<string, { cpu: number; mem: number }>>({});
+  const [streamProcStats, setStreamProcStats] = useState<Record<string, { cpu: number; mem: number; frames?: number; uptime?: number }>>({});
   const [showInvite, setShowInvite] = useState(false);
   const [startingStreams, setStartingStreams] = useState<Set<string>>(new Set());
   const seenChatIds = useState<Record<string, Set<string>>>(() => ({}))[0];
@@ -204,7 +204,15 @@ export default function Dashboard() {
     });
     const unsubProcStats = subscribe("proc_stats", (msg) => {
       if (msg.streamId && msg.data) {
-        setStreamProcStats((prev) => ({ ...prev, [msg.streamId!]: { cpu: msg.data.cpu, mem: msg.data.mem } }));
+        setStreamProcStats((prev) => ({
+          ...prev,
+          [msg.streamId!]: {
+            cpu: msg.data.cpu,
+            mem: msg.data.mem,
+            frames: msg.data.frames ?? prev[msg.streamId!]?.frames ?? 0,
+            uptime: msg.data.uptime ?? prev[msg.streamId!]?.uptime ?? 0,
+          },
+        }));
       }
     });
     // Stream ended naturally (FFmpeg exited, no auto-restart) → remove card
@@ -412,6 +420,7 @@ export default function Dashboard() {
           streams={streams}
           streamStats={streamStats}
           streamChat={streamChat}
+          streamProcStats={streamProcStats}
         />
 
         <div className="flex items-center justify-between gap-2">
