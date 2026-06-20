@@ -767,7 +767,13 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
       if (typeof navigator.mediaDevices?.getDisplayMedia !== "function") {
         throw Object.assign(new Error("Screen capture is not available here. Open the app in a new browser tab (not inside an iframe or preview pane) and try again."), { name: "NotSupportedError" });
       }
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: "monitor" } as MediaTrackConstraints,
+        audio: false,
+        // @ts-ignore — Chrome-only hint to pre-select the full screen
+        preferCurrentTab: false,
+        selfBrowserSurface: "exclude",
+      });
       screenStreamRef.current = stream;
 
       // Build a canvas to grab JPEG frames
@@ -2177,9 +2183,17 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
 
               {/* Browser requirement notice */}
               {typeof navigator.mediaDevices?.getDisplayMedia !== "function" && (
-                <div style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "10px 12px", borderRadius: 8, background: "rgba(251,191,36,0.07)", border: "1px solid rgba(251,191,36,0.25)", fontSize: 11, color: "#fde68a", lineHeight: 1.6 }}>
-                  <span style={{ fontSize: 14, flexShrink: 0 }}>⚠️</span>
-                  <span>Screen capture requires a real browser tab. <strong>Open this app in a new tab</strong> (not inside an iframe or the Replit preview pane) and try again.</span>
+                <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", borderRadius: 10, background: "rgba(251,191,36,0.07)", border: "1px solid rgba(251,191,36,0.3)", fontSize: 12, color: "#fde68a", lineHeight: 1.6 }}>
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+                    <span style={{ fontSize: 16, flexShrink: 0 }}>⚠️</span>
+                    <span>Screen capture is blocked inside this preview frame. You must open the app directly in your browser to use screen share.</span>
+                  </div>
+                  <button
+                    onClick={() => window.open(window.location.href, "_blank")}
+                    style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 6, padding: "8px 16px", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer", border: "1px solid rgba(251,191,36,0.5)", background: "rgba(251,191,36,0.12)", color: "#fde68a" }}
+                  >
+                    Open app in new tab →
+                  </button>
                 </div>
               )}
 
