@@ -577,10 +577,10 @@ function buildFFmpegArgs(
     ].join(";");
   }
 
-  // Scale source to fill the output frame (zoom+crop), so portrait sources
-  // fill left/right and no black bars appear on either axis.
+  // Letterbox the source — scale to fit within the output frame, padding the
+  // remaining space with TRANSPARENT pixels so the gradient behind shows through.
   // Break video is handled via breakVideoOverrides — it replaces input 0 on a fast restart.
-  const videoSrcFilter = `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=increase,crop=${scaleW}:${scaleH},setsar=1[_src]`;
+  const videoSrcFilter = `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=decrease,format=yuva420p,pad=${scaleW}:${scaleH}:(ow-iw)/2:(oh-ih)/2:color=black@0.0,setsar=1[_src]`;
 
   const filterGraph = [
     videoSrcFilter,
