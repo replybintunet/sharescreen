@@ -108,6 +108,12 @@ interface BroadcastState {
   qrPosition: { x: number; y: number };
   // Featured comment (StreamYard-style single highlighted comment)
   featuredComment: { name: string; text: string; color?: string; ts: number } | null;
+  // Screen share PIP overlay
+  screenShareActive: boolean;
+  screenShareX: number;
+  screenShareY: number;
+  screenShareW: number;
+  screenShareRadius: number;
 }
 
 let broadcastState: BroadcastState = {
@@ -693,6 +699,11 @@ export async function registerBintunetRoutes(
       qrSize:                 broadcastState.qrSize,
       qrPosition:             broadcastState.qrPosition,
       featuredComment:        broadcastState.featuredComment,
+      screenShareActive:      broadcastState.screenShareActive,
+      screenShareX:           broadcastState.screenShareX,
+      screenShareY:           broadcastState.screenShareY,
+      screenShareW:           broadcastState.screenShareW,
+      screenShareRadius:      broadcastState.screenShareRadius,
     });
     res.json(broadcastState);
   });
