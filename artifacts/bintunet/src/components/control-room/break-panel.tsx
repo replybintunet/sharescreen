@@ -453,7 +453,7 @@ export function BreakPanel({ bs, localUpdate, update, goLive, cancelGoLive, stop
             <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", marginBottom: 5, textTransform: "uppercase", letterSpacing: "0.07em" }}>Color 1</div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <input type="color" value={gradColor1} onChange={(e) => setGradColor1(e.target.value)}
-                style={{ width: 36, height: 28, borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "transparent", cursor: "pointer", padding: 2 }} />
+                style={{ width: 36, height: 30, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)", cursor: "pointer", padding: 2 }} />
               <span style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", fontFamily: "monospace" }}>{gradColor1}</span>
             </div>
           </div>
@@ -461,7 +461,7 @@ export function BreakPanel({ bs, localUpdate, update, goLive, cancelGoLive, stop
             <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", marginBottom: 5, textTransform: "uppercase", letterSpacing: "0.07em" }}>Color 2</div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <input type="color" value={gradColor2} onChange={(e) => setGradColor2(e.target.value)}
-                style={{ width: 36, height: 28, borderRadius: 6, border: "1px solid rgba(255,255,255,0.15)", background: "transparent", cursor: "pointer", padding: 2 }} />
+                style={{ width: 36, height: 30, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)", cursor: "pointer", padding: 2 }} />
               <span style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", fontFamily: "monospace" }}>{gradColor2}</span>
             </div>
           </div>

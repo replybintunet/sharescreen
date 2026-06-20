@@ -492,7 +492,7 @@ function BreakPanel({
                     type="color"
                     value={(bs as any)[field]}
                     onChange={(e) => localUpdate({ [field]: e.target.value } as any)}
-                    style={{ width: 32, height: 26, borderRadius: 6, border: "1px solid rgba(255,255,255,0.12)", cursor: "pointer", background: "none" }}
+                    style={{ width: 36, height: 30, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)", cursor: "pointer", padding: 2 }}
                   />
                   <span style={{ fontSize: 10, fontFamily: "monospace", color: "rgba(255,255,255,0.45)" }}>
                     {(bs as any)[field]}
@@ -1587,16 +1587,16 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
               <div style={{
                 borderRadius: 12, overflow: "hidden", height: 72, position: "relative",
                 background: `linear-gradient(135deg, ${bs.bgGradient1}, ${bs.bgGradient2})`,
-                border: "1px solid rgba(255,255,255,0.1)",
-                opacity: bs.bgGradientActive ? bs.bgGradientOpacity : 0.25,
-                transition: "opacity 0.3s ease",
+                border: `1px solid ${bs.bgGradientActive ? "rgba(251,113,133,0.5)" : "rgba(255,255,255,0.1)"}`,
+                transition: "border-color 0.3s ease",
               }}>
                 {!bs.bgGradientActive && (
                   <div style={{
                     position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                    fontSize: 11, color: "rgba(255,255,255,0.5)", fontWeight: 600,
+                    background: "rgba(0,0,0,0.45)",
+                    fontSize: 11, color: "rgba(255,255,255,0.7)", fontWeight: 600,
                   }}>
-                    Preview (tap Go Live to activate)
+                    Preview — tap Go Live to activate
                   </div>
                 )}
               </div>
@@ -1613,7 +1613,7 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
                         type="color"
                         value={(bs as any)[field]}
                         onChange={(e) => localUpdate({ [field]: e.target.value } as any)}
-                        style={{ width: 34, height: 30, borderRadius: 6, border: "1px solid rgba(255,255,255,0.12)", cursor: "pointer", background: "none" }}
+                        style={{ width: 36, height: 32, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)", cursor: "pointer", padding: 2 }}
                       />
                       <span style={{ fontSize: 11, fontFamily: "monospace", color: "rgba(255,255,255,0.5)" }}>
                         {(bs as any)[field]}
