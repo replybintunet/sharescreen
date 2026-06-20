@@ -63,7 +63,7 @@ const sourceTypeConfig = {
   xspace: { label: "X Space", icon: SiX, color: "text-foreground" },
 };
 
-type CameraMode = "local" | "rtsp" | "phone";
+type CameraMode = "guestroom" | "local" | "rtsp";
 
 function CameraLinkButton({ streamId }: { streamId: string }) {
   const { toast } = useToast();
@@ -155,7 +155,7 @@ export function StreamCard({
   const [showStats, setShowStats] = useState(false);
   const [locked, setLocked] = useState(false);
   const [pendingAction, setPendingAction] = useState<"stop" | "restart" | null>(null);
-  const [cameraMode, setCameraMode] = useState<CameraMode>("local");
+  const [cameraMode, setCameraMode] = useState<CameraMode>("guestroom");
   const logEndRef = useRef<HTMLDivElement>(null);
   const isActive = stream.status === "streaming" || stream.status === "reconnecting";
   const config = statusConfig[stream.status];
@@ -371,21 +371,21 @@ export function StreamCard({
                 </div>
               )}
 
-              {/* ── Camera source — redesigned with sub-tabs ── */}
+              {/* ── Camera source — sub-tabs ── */}
               {sourceType === "camera" && (
                 <div className="space-y-3">
                   {/* Camera mode sub-tabs */}
                   <div className="grid grid-cols-3 gap-1.5">
-                    {(["local", "rtsp", "phone"] as CameraMode[]).map((mode) => {
+                    {(["guestroom", "local", "rtsp"] as CameraMode[]).map((mode) => {
                       const icons: Record<CameraMode, React.ReactNode> = {
+                        guestroom: <Link2 className="w-3.5 h-3.5" />,
                         local: <Usb className="w-3.5 h-3.5" />,
                         rtsp: <Wifi className="w-3.5 h-3.5" />,
-                        phone: <Smartphone className="w-3.5 h-3.5" />,
                       };
                       const labels: Record<CameraMode, string> = {
+                        guestroom: "Guest Room",
                         local: "USB / Local",
-                        rtsp: "RTSP / IP Cam",
-                        phone: "Phone",
+                        rtsp: "RTSP / IP",
                       };
                       const selected = cameraMode === mode;
                       return (
@@ -394,8 +394,10 @@ export function StreamCard({
                           onClick={() => setCameraMode(mode)}
                           className={`flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-medium transition-all ${
                             selected
-                              ? "border-blue-500/70 bg-blue-500/10 text-blue-400"
-                              : "border-border bg-card text-muted-foreground hover:border-blue-500/40 hover:text-foreground"
+                              ? mode === "guestroom"
+                                ? "border-violet-500/70 bg-violet-500/10 text-violet-400"
+                                : "border-blue-500/70 bg-blue-500/10 text-blue-400"
+                              : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground"
                           }`}
                         >
                           {icons[mode]}
@@ -405,7 +407,42 @@ export function StreamCard({
                     })}
                   </div>
 
-                  {/* USB / Local device */}
+                  {/* ── Guest Room ── */}
+                  {cameraMode === "guestroom" && (
+                    <div className="space-y-3">
+                      {/* Invite card */}
+                      <div className="rounded-xl border border-violet-500/20 bg-violet-500/5 p-4 space-y-3">
+                        <div className="flex items-start gap-3">
+                          <div className="w-9 h-9 rounded-xl bg-violet-500/15 border border-violet-500/25 flex items-center justify-center shrink-0">
+                            <Camera className="w-4 h-4 text-violet-400" />
+                          </div>
+                          <div>
+                            <p className="text-sm font-semibold text-foreground">Guest Camera Room</p>
+                            <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+                              Generate a link and share it with your guest. They open it in any browser — no app needed. Their camera streams directly into this broadcast.
+                            </p>
+                          </div>
+                        </div>
+                        <CameraLinkButton streamId={stream.id} />
+                      </div>
+
+                      {/* Guest experience callouts */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {[
+                          { icon: <Smartphone className="w-3.5 h-3.5 text-violet-400" />, title: "Any Device", desc: "Phone, tablet, or laptop browser" },
+                          { icon: <Radio className="w-3.5 h-3.5 text-emerald-400" />, title: "Sees Chat", desc: "Live YouTube chat shown to guest" },
+                          { icon: <Check className="w-3.5 h-3.5 text-blue-400" />, title: "No Install", desc: "Works with camera permission only" },
+                        ].map((item) => (
+                          <div key={item.title} className="rounded-lg border border-border bg-muted/20 px-3 py-2.5 space-y-1">
+                            <div className="flex items-center gap-1.5 font-medium text-xs">{item.icon}{item.title}</div>
+                            <p className="text-[11px] text-muted-foreground">{item.desc}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ── USB / Local ── */}
                   {cameraMode === "local" && (
                     <div className="space-y-2">
                       <Label htmlFor={`cam-${stream.id}`} className="text-sm flex items-center gap-1.5">
@@ -434,7 +471,7 @@ export function StreamCard({
                     </div>
                   )}
 
-                  {/* RTSP / IP Camera */}
+                  {/* ── RTSP / IP Camera ── */}
                   {cameraMode === "rtsp" && (
                     <div className="space-y-2">
                       <Label htmlFor={`cam-rtsp-${stream.id}`} className="text-sm flex items-center gap-1.5">
@@ -454,57 +491,15 @@ export function StreamCard({
                         </p>
                         <ul className="space-y-0.5">
                           {[
-                            <>Hikvision / Dahua: <code className="bg-background border rounded px-1">rtsp://admin:pass@IP:554/Streaming/Channels/1</code></>,
-                            <>Reolink: <code className="bg-background border rounded px-1">rtsp://admin:pass@IP:554/h264Preview_01_main</code></>,
-                            <>Generic: <code className="bg-background border rounded px-1">rtsp://USER:PASS@IP:554/stream</code></>,
+                            <>Hikvision / Dahua: <code className="bg-background border rounded px-1 text-[10px]">rtsp://admin:pass@IP:554/Streaming/Channels/1</code></>,
+                            <>Reolink: <code className="bg-background border rounded px-1 text-[10px]">rtsp://admin:pass@IP:554/h264Preview_01_main</code></>,
+                            <>DroidCam (Android): <code className="bg-background border rounded px-1 text-[10px]">rtsp://PHONE_IP:4747/video</code></>,
                             "Camera and server must be on the same network",
                           ].map((tip, i) => (
                             <li key={i} className="text-xs text-muted-foreground">{tip}</li>
                           ))}
                         </ul>
                       </div>
-                    </div>
-                  )}
-
-                  {/* Phone Camera */}
-                  {cameraMode === "phone" && (
-                    <div className="space-y-3">
-                      <div className="space-y-2">
-                        <Label htmlFor={`cam-phone-${stream.id}`} className="text-sm flex items-center gap-1.5">
-                          <Smartphone className="w-3.5 h-3.5 text-pink-500" /> Phone RTSP URL
-                        </Label>
-                        <Input
-                          id={`cam-phone-${stream.id}`}
-                          placeholder="rtsp://192.168.x.x:4747/video"
-                          value={stream.cameraDevice}
-                          onChange={(e) => onUpdate(stream.id, { cameraDevice: e.target.value })}
-                          disabled={isActive}
-                          data-testid={`input-camera-${stream.id}`}
-                        />
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5 space-y-1">
-                          <p className="text-xs font-semibold flex items-center gap-1.5">
-                            <Smartphone className="w-3 h-3 text-green-500" /> Android
-                          </p>
-                          <ul className="space-y-0.5">
-                            <li className="text-xs text-muted-foreground">Install <strong>DroidCam</strong> or <strong>IP Webcam</strong></li>
-                            <li className="text-xs text-muted-foreground">Start the app — copy the RTSP URL shown</li>
-                            <li className="text-xs text-muted-foreground font-mono text-[10px]">rtsp://PHONE_IP:4747/video</li>
-                          </ul>
-                        </div>
-                        <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5 space-y-1">
-                          <p className="text-xs font-semibold flex items-center gap-1.5">
-                            <Smartphone className="w-3 h-3 text-gray-400" /> iPhone
-                          </p>
-                          <ul className="space-y-0.5">
-                            <li className="text-xs text-muted-foreground">Install <strong>EpocCam</strong> app</li>
-                            <li className="text-xs text-muted-foreground">Start app — use the RTSP URL shown</li>
-                            <li className="text-xs text-muted-foreground">Phone and server must be on same Wi-Fi</li>
-                          </ul>
-                        </div>
-                      </div>
-                      <CameraLinkButton streamId={stream.id} />
                     </div>
                   )}
                 </div>
