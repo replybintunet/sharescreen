@@ -1185,38 +1185,51 @@ export class OverlayRenderer {
     const effPos = this.pos(state.chatBurnPosition, state.mobileChatBurnPosition);
     const bx = this.px(effPos.x, W);
     const by = this.px(effPos.y, H);
-    const maxBubbleW = Math.round(W * 0.45);
-    const lineH = Math.round(H * 0.05);
-    const fontSize = Math.round(lineH * 0.36);
-    const avatarR = Math.round(lineH * 0.32);
+    const rowH = Math.round(H * 0.055);
+    const gap = Math.round(H * 0.008);
+    const ribbonW = Math.round(W * 0.46);
+    const accentW = 4;
+    const avatarR = Math.round(rowH * 0.31);
+    const padL = avatarR * 2 + 16;
+    const fontSize = Math.round(rowH * 0.33);
+    const nameFontSize = Math.round(rowH * 0.28);
+    ctx.textBaseline = "middle";
     msgs.forEach((msg, i) => {
-      const my = by + i * (lineH + 5);
-      if (my > H - lineH) return;
-      ctx.fillStyle = "rgba(0,0,0,0.76)";
-      ctx.fillRect(bx, my, maxBubbleW, lineH);
-      ctx.fillStyle = msg.color || "#667eea";
+      const my = by + i * (rowH + gap);
+      if (my + rowH > H) return;
+      // Dark ribbon
+      ctx.fillStyle = "rgba(12,12,16,0.88)";
+      ctx.fillRect(bx + accentW, my, ribbonW - accentW, rowH);
+      // Red left accent bar
+      ctx.fillStyle = "#cc0001";
+      ctx.fillRect(bx, my, accentW, rowH);
+      // Avatar circle (user color or red)
+      const avatarColor = msg.color || "#cc0001";
+      ctx.fillStyle = avatarColor;
       ctx.beginPath();
-      ctx.arc(bx + avatarR + 6, my + lineH / 2, avatarR, 0, Math.PI * 2);
+      ctx.arc(bx + accentW + avatarR + 6, my + rowH / 2, avatarR, 0, Math.PI * 2);
       ctx.fill();
+      // Avatar initial
       ctx.fillStyle = "#fff";
-      ctx.font = `bold ${Math.round(avatarR * 0.95)}px sans-serif`;
+      ctx.font = `bold ${Math.round(avatarR * 0.9)}px sans-serif`;
       ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText((msg.name[0] || "?").toUpperCase(), bx + avatarR + 6, my + lineH / 2);
-      const nameX = bx + avatarR * 2 + 14;
-      ctx.font = `bold ${fontSize}px sans-serif`;
+      ctx.fillText((msg.name[0] || "?").toUpperCase(), bx + accentW + avatarR + 6, my + rowH / 2);
+      // Username
+      const nameX = bx + accentW + padL;
+      ctx.font = `bold ${nameFontSize}px sans-serif`;
       ctx.textAlign = "left";
-      ctx.fillStyle = msg.color || "#a78bfa";
-      ctx.fillText(msg.name, nameX, my + lineH / 2);
-      const nameW = ctx.measureText(msg.name).width;
-      ctx.fillStyle = "rgba(255,255,255,0.88)";
-      ctx.font = `${Math.round(fontSize * 0.9)}px sans-serif`;
-      const msgX = nameX + nameW + 6;
-      const available = maxBubbleW - (msgX - bx) - 8;
+      ctx.fillStyle = avatarColor;
+      const displayName = msg.name.length > 14 ? msg.name.slice(0, 13) + "…" : msg.name;
+      ctx.fillText(displayName, nameX, my + rowH * 0.3);
+      // Message text
+      ctx.font = `${fontSize}px sans-serif`;
+      ctx.fillStyle = "rgba(240,240,240,0.95)";
+      const available = ribbonW - (nameX - bx) - 10;
       let txt = msg.text;
       while (txt.length > 3 && ctx.measureText(txt).width > available) txt = txt.slice(0, -4) + "…";
-      ctx.fillText(txt, msgX, my + lineH / 2);
+      ctx.fillText(txt, nameX, my + rowH * 0.68);
     });
+    ctx.textBaseline = "alphabetic";
   }
 
   private drawBubbleChatMobile() {
@@ -1226,30 +1239,36 @@ export class OverlayRenderer {
     const effPos = this.pos(state.chatBurnPosition, state.mobileChatBurnPosition);
     const bx = this.px(effPos.x, W);
     const by = this.px(effPos.y, H);
-    const maxBubbleW = Math.round(W * 0.9);
-    const lineH = Math.round(H * 0.038);
-    const fontSize = Math.round(lineH * 0.38);
+    const ribbonW = Math.round(W * 0.88);
+    const rowH = Math.round(H * 0.042);
+    const gap = Math.round(H * 0.006);
+    const accentW = 3;
+    const fontSize = Math.round(rowH * 0.34);
+    ctx.textBaseline = "middle";
     msgs.forEach((msg, i) => {
-      const my = by + i * (lineH + 4);
-      if (my > H - lineH) return;
-      ctx.fillStyle = "rgba(0,0,0,0.78)";
-      ctx.fillRect(bx, my, maxBubbleW, lineH);
-      ctx.fillStyle = msg.color || "#667eea";
-      ctx.fillRect(bx, my, 3, lineH);
+      const my = by + i * (rowH + gap);
+      if (my + rowH > H) return;
+      // Dark ribbon
+      ctx.fillStyle = "rgba(12,12,16,0.88)";
+      ctx.fillRect(bx + accentW, my, ribbonW - accentW, rowH);
+      // Red accent
+      ctx.fillStyle = "#cc0001";
+      ctx.fillRect(bx, my, accentW, rowH);
+      // Username + message inline
       const nameStr = msg.name + ": ";
       ctx.font = `bold ${fontSize}px sans-serif`;
       ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = msg.color || "#a78bfa";
-      ctx.fillText(nameStr, bx + 8, my + lineH / 2);
+      ctx.fillStyle = msg.color || "#e8b4b8";
+      ctx.fillText(nameStr, bx + accentW + 7, my + rowH / 2);
       const nameW = ctx.measureText(nameStr).width;
-      ctx.fillStyle = "rgba(255,255,255,0.88)";
-      ctx.font = `${Math.round(fontSize * 0.92)}px sans-serif`;
-      const available = maxBubbleW - nameW - 16;
+      ctx.fillStyle = "rgba(240,240,240,0.95)";
+      ctx.font = `${Math.round(fontSize * 0.93)}px sans-serif`;
+      const available = ribbonW - nameW - accentW - 12;
       let txt = msg.text;
       while (txt.length > 3 && ctx.measureText(txt).width > available) txt = txt.slice(0, -4) + "…";
-      ctx.fillText(txt, bx + 8 + nameW, my + lineH / 2);
+      ctx.fillText(txt, bx + accentW + 7 + nameW, my + rowH / 2);
     });
+    ctx.textBaseline = "alphabetic";
   }
 
   private drawFloatChat() {
@@ -1357,30 +1376,45 @@ export class OverlayRenderer {
     if (!msgs.length) return;
     const msg = msgs[msgs.length - 1];
     const effPos = this.pos(state.chatBurnPosition, state.mobileChatBurnPosition);
-    const bw = this.isVertical ? Math.round(W * 0.88) : Math.round(W * 0.55);
-    const bh = Math.round(H * 0.14);
+    const bw = this.isVertical ? Math.round(W * 0.88) : Math.round(W * 0.58);
+    const bh = Math.round(H * 0.13);
     const bx = this.px(effPos.x, W);
     const by = this.px(effPos.y, H);
-    const g = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
-    g.addColorStop(0, "rgba(10,10,30,0.92)");
-    g.addColorStop(1, "rgba(25,10,60,0.92)");
-    ctx.fillStyle = g;
+    // Dark card — Al Jazeera style
+    ctx.fillStyle = "rgba(10,10,14,0.93)";
     ctx.fillRect(bx, by, bw, bh);
-    ctx.fillStyle = msg.color || "#a78bfa";
-    ctx.fillRect(bx, by, 4, bh);
-    const fs1 = Math.round(bh * 0.26);
+    // Red left accent bar + top border
+    ctx.fillStyle = "#cc0001";
+    ctx.fillRect(bx, by, 5, bh);
+    ctx.fillRect(bx, by, bw, 2);
+    // Avatar circle
+    const avatarR = Math.round(bh * 0.24);
+    const avatarColor = msg.color || "#cc0001";
+    ctx.fillStyle = avatarColor;
+    ctx.beginPath();
+    ctx.arc(bx + avatarR + 14, by + bh * 0.38, avatarR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = `bold ${Math.round(avatarR * 0.9)}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText((msg.name[0] || "?").toUpperCase(), bx + avatarR + 14, by + bh * 0.38);
+    // Username label
+    const textX = bx + avatarR * 2 + 22;
+    const fs1 = Math.round(bh * 0.22);
     ctx.font = `bold ${fs1}px sans-serif`;
     ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    ctx.fillStyle = msg.color || "#a78bfa";
-    ctx.fillText(msg.name, bx + 14, by + bh * 0.12);
-    const fs2 = Math.round(bh * 0.33);
+    ctx.fillStyle = avatarColor;
+    ctx.fillText(msg.name, textX, by + bh * 0.3);
+    // Message
+    const fs2 = Math.round(bh * 0.3);
     ctx.font = `${fs2}px sans-serif`;
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = "rgba(240,240,240,0.96)";
     ctx.textBaseline = "top";
     let txt = msg.text;
-    while (txt.length > 3 && ctx.measureText(txt).width > bw - 24) txt = txt.slice(0, -4) + "…";
-    ctx.fillText(txt, bx + 14, by + bh * 0.46);
+    while (txt.length > 3 && ctx.measureText(txt).width > bw - (textX - bx) - 12) txt = txt.slice(0, -4) + "…";
+    ctx.fillText(txt, textX, by + bh * 0.52);
+    ctx.textBaseline = "alphabetic";
   }
 
   private drawTickerChat(t: number) {
@@ -1388,33 +1422,43 @@ export class OverlayRenderer {
     const msgs = state.chatBurnMessages.slice(-12);
     if (!msgs.length) return;
     const effPos = this.pos(state.chatBurnPosition, state.mobileChatBurnPosition);
-    const bh = Math.max(28, Math.round(H * 0.05));
+    const bh = Math.max(30, Math.round(H * 0.052));
     const by2 = this.px(effPos.y, H);
     const y = by2 > 0 ? Math.min(H - bh, by2) : H - bh;
-    ctx.fillStyle = "rgba(0,0,0,0.88)";
+    // Dark bar
+    ctx.fillStyle = "rgba(10,10,12,0.95)";
     ctx.fillRect(0, y, W, bh);
-    const badge = Math.round(W * 0.09);
-    ctx.fillStyle = "#34d399";
-    ctx.fillRect(0, y, badge, bh);
-    ctx.fillStyle = "#000";
-    ctx.font = `bold ${Math.round(bh * 0.34)}px sans-serif`;
+    // Top edge line
+    ctx.fillStyle = "#cc0001";
+    ctx.fillRect(0, y, W, 2);
+    // LIVE CHAT badge — red
+    const badgeW = Math.round(W * (this.isVertical ? 0.21 : 0.1));
+    ctx.fillStyle = "#cc0001";
+    ctx.fillRect(0, y + 2, badgeW, bh - 2);
+    ctx.fillStyle = "#fff";
+    ctx.font = `bold ${Math.round(bh * 0.32)}px sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("CHAT", badge / 2, y + bh / 2);
-    const full = msgs.map((m) => `${m.name}: ${m.text}`).join("   •   ") + "   •   ";
-    ctx.font = `${Math.round(bh * 0.32)}px sans-serif`;
+    ctx.fillText("● CHAT", badgeW / 2, y + bh / 2 + 1);
+    // Separator line
+    ctx.fillStyle = "rgba(255,255,255,0.15)";
+    ctx.fillRect(badgeW, y + bh * 0.15, 1, bh * 0.7);
+    // Scrolling chat messages
+    const full = msgs.map((m) => `${m.name}: ${m.text}`).join("     ·     ") + "     ·     ";
+    const scrollFontSize = Math.round(bh * 0.31);
+    ctx.font = `${scrollFontSize}px sans-serif`;
     const tw = ctx.measureText(full).width;
-    const area = W - badge - 8;
-    const speed = W * 0.07;
+    const area = W - badgeW - 10;
+    const speed = W * 0.065;
     const offset = (t * speed) % (tw || 1);
     ctx.save();
     ctx.beginPath();
-    ctx.rect(badge + 8, y, area, bh);
+    ctx.rect(badgeW + 10, y, area, bh);
     ctx.clip();
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = "rgba(235,235,235,0.92)";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    for (let i = 0; i < 3; i++) ctx.fillText(full, badge + 8 - offset + i * (tw + 20), y + bh / 2);
+    for (let i = 0; i < 3; i++) ctx.fillText(full, badgeW + 10 - offset + i * (tw + 20), y + bh / 2 + 1);
     ctx.restore();
   }
 
@@ -1464,74 +1508,111 @@ export class OverlayRenderer {
 
   private drawTicker(t: number, yBase: number) {
     const { ctx, W, H, state } = this;
-    const bh = Math.max(32, Math.round(H * 0.056));
-    const badgeW = Math.round(W * (this.isVertical ? 0.18 : 0.115));
+    const bh = Math.max(34, Math.round(H * 0.058));
+    const badgeW = Math.round(W * (this.isVertical ? 0.22 : 0.12));
     const y = yBase > 0 ? Math.min(H - bh, yBase) : H - bh;
-    ctx.fillStyle = "rgba(0,0,0,0.93)";
+    const accentColor = state.newsBgColor || "#cc0001";
+    // Dark background bar
+    ctx.fillStyle = "rgba(8,8,10,0.96)";
     ctx.fillRect(0, y, W, bh);
-    ctx.fillStyle = state.newsBgColor || "#cc0001";
-    ctx.fillRect(0, y, badgeW, bh);
+    // Top edge accent line
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(0, y, W, 2);
+    // LIVE badge (red block)
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(0, y + 2, badgeW, bh - 2);
+    // Badge text
     ctx.fillStyle = "#fff";
-    ctx.font = `bold ${Math.round(bh * 0.32)}px sans-serif`;
+    ctx.font = `bold ${Math.round(bh * 0.31)}px sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("● LIVE", badgeW / 2, y + bh / 2);
-    const area = W - badgeW - 8;
-    ctx.font = `${Math.round(bh * 0.3)}px sans-serif`;
-    const full = state.newsText + "     •     " + state.newsText;
+    ctx.fillText("● LIVE", badgeW / 2, y + bh / 2 + 1);
+    // Thin separator
+    ctx.fillStyle = "rgba(255,255,255,0.2)";
+    ctx.fillRect(badgeW, y + bh * 0.12, 1, bh * 0.76);
+    // Scrolling news text
+    const scrollFont = `${Math.round(bh * 0.3)}px sans-serif`;
+    ctx.font = scrollFont;
+    const sep = "     ◆     ";
+    const full = state.newsText + sep + state.newsText;
     const tw = ctx.measureText(full).width;
-    const speed = W * 0.09;
-    const offset = (t * speed) % (tw + area);
+    const area = W - badgeW - 12;
+    const speed = W * 0.075;
+    const offset = (t * speed) % (tw || 1);
     ctx.save();
     ctx.beginPath();
-    ctx.rect(badgeW + 8, y, area, bh);
+    ctx.rect(badgeW + 12, y + 2, area, bh - 2);
     ctx.clip();
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = "rgba(238,238,238,0.96)";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    for (let i = 0; i < 3; i++) ctx.fillText(full, badgeW + 8 - offset + i * (tw + 20), y + bh / 2);
+    for (let i = 0; i < 3; i++) ctx.fillText(full, badgeW + 12 - offset + i * (tw + 20), y + bh / 2 + 1);
     ctx.restore();
   }
 
   private drawBreaking(yBase: number) {
     const { ctx, W, H, state } = this;
-    const bh = Math.max(44, Math.round(H * 0.068));
+    const bh = Math.max(48, Math.round(H * 0.072));
     const y = yBase > 0 ? Math.min(H - bh, yBase) : H - bh;
-    const badgeW = Math.round(W * 0.12);
-    const bgCol = state.newsBgColor || "#cc0001";
-    ctx.fillStyle = bgCol;
+    const accentColor = state.newsBgColor || "#cc0001";
+    // Full-width dark bar
+    ctx.fillStyle = "rgba(8,8,10,0.97)";
     ctx.fillRect(0, y, W, bh);
+    // Top red stripe
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(0, y, W, 3);
+    // BREAKING badge — red block on the left
+    const badgeW = Math.round(W * (this.isVertical ? 0.28 : 0.14));
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(0, y + 3, badgeW, bh - 3);
+    // Badge label
     ctx.fillStyle = "#fff";
-    ctx.fillRect(10, y + bh * 0.2, badgeW, bh * 0.6);
-    ctx.fillStyle = bgCol;
-    ctx.font = `bold ${Math.round(bh * 0.3)}px sans-serif`;
+    ctx.font = `bold ${Math.round(bh * 0.28)}px sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const badgeLabel = state.newsTitle ? state.newsTitle.toUpperCase().slice(0, 10) : "BREAKING";
-    ctx.fillText(badgeLabel, 10 + badgeW / 2, y + bh / 2);
-    const font = `bold ${Math.round(bh * 0.34)}px sans-serif`;
-    ctx.fillStyle = "#fff";
+    const badgeLabel = (state.newsTitle || "BREAKING NEWS").toUpperCase().slice(0, 14);
+    ctx.fillText(badgeLabel, badgeW / 2, y + bh / 2 + 1);
+    // Main news text
+    const font = `bold ${Math.round(bh * 0.33)}px sans-serif`;
     ctx.textAlign = "left";
-    this.drawAnimText(state.newsText, badgeW + 24, y + bh / 2, font, "#fff", state.newsAnimation, this._newsAnimProg);
+    const maxW = W - badgeW - 24;
+    let txt = state.newsText;
+    ctx.font = font;
+    while (txt.length > 4 && ctx.measureText(txt).width > maxW) txt = txt.slice(0, -4) + "…";
+    this.drawAnimText(txt, badgeW + 16, y + bh / 2, font, "#fff", state.newsAnimation, this._newsAnimProg);
   }
 
   private drawLowerThird(xBase: number, yBase: number) {
     const { ctx, W, H, state } = this;
-    const bh = Math.round(H * 0.09);
-    const bw = Math.round(W * (this.isVertical ? 0.85 : 0.58));
-    const y = yBase > 0 ? Math.min(H - bh, yBase) : H - bh - Math.round(H * 0.07);
-    const bgCol = state.newsBgColor || "#cc0001";
-    ctx.fillStyle = bgCol;
-    ctx.fillRect(xBase, y, 5, bh);
-    ctx.fillStyle = "rgba(0,0,0,0.9)";
-    ctx.fillRect(xBase + 5, y, bw, bh);
-    const font = `bold ${Math.round(bh * 0.36)}px sans-serif`;
-    ctx.textBaseline = "top";
-    this.drawAnimText(state.newsText, xBase + 18, y + bh * 0.12, font, "#fff", state.newsAnimation, this._newsAnimProg);
-    ctx.fillStyle = bgCol;
-    ctx.font = `bold ${Math.round(bh * 0.24)}px sans-serif`;
+    const accentColor = state.newsBgColor || "#cc0001";
+    const bw = Math.round(W * (this.isVertical ? 0.88 : 0.60));
+    // Lower third has two rows: title bar (red) + main text bar (dark)
+    const titleH = Math.round(H * 0.038);
+    const mainH = Math.round(H * 0.058);
+    const totalH = titleH + mainH;
+    const x = xBase || 0;
+    const y = yBase > 0 ? Math.min(H - totalH - 2, yBase) : H - totalH - Math.round(H * 0.05);
+    // Red title bar (top row)
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(x, y, bw, titleH);
+    // Title text (e.g. "BREAKING NEWS", custom label, or channel name)
+    ctx.fillStyle = "#fff";
+    ctx.font = `bold ${Math.round(titleH * 0.52)}px sans-serif`;
     ctx.textAlign = "left";
-    ctx.fillText(state.newsTitle || "BintuNet Live", xBase + 18, y + bh * 0.56);
+    ctx.textBaseline = "middle";
+    const titleStr = (state.newsTitle || "LIVE UPDATE").toUpperCase();
+    ctx.fillText(titleStr, x + 10, y + titleH / 2);
+    // Dark main bar (bottom row)
+    ctx.fillStyle = "rgba(10,10,14,0.95)";
+    ctx.fillRect(x, y + titleH, bw, mainH);
+    // Left accent stripe on main bar
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(x, y + titleH, 4, mainH);
+    // Main news text
+    const mainFont = `bold ${Math.round(mainH * 0.38)}px sans-serif`;
+    ctx.textBaseline = "middle";
+    this.drawAnimText(state.newsText, x + 14, y + titleH + mainH / 2, mainFont, "#fff", state.newsAnimation, this._newsAnimProg);
+    ctx.textBaseline = "alphabetic";
   }
 
   private drawSpotlight() {

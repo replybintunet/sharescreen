@@ -655,24 +655,26 @@ function buildFFmpegArgs(
 
   args.push(
     "-c:v", "libx264",
-    "-preset", "ultrafast",
+    "-preset", "veryfast",
     "-tune", "zerolatency",
     "-b:v", bitrate,
     "-maxrate", maxrate,
     "-bufsize", bufsize,
-    "-profile:v", "baseline",
-    "-level", "3.0",
+    "-profile:v", "high",
+    "-level", "4.0",
+    "-bf", "2",
     "-pix_fmt", "yuv420p",
-    "-g", String(fps),
-    "-keyint_min", String(fps),
+    "-g", String(fps * 2),
+    "-keyint_min", String(fps * 2),
     "-sc_threshold", "0",
     "-r", String(fps),
+    "-vsync", "cfr",
     "-flags", "+global_header",
   );
 
   args.push(
     "-c:a", "aac",
-    "-b:a", "96k",
+    "-b:a", "128k",
     "-ar", "44100",
     "-ac", "2",
   );
@@ -1363,13 +1365,18 @@ export function toggleMute(streamId: string, muted: boolean) {
   storage.updateStream(streamId, { muted });
   const proc = activeStreams.get(streamId);
   if (!proc?.ffmpegProcess) {
-    // Stream not running — mute state saved; takes effect on next start
     sendLog(streamId, muted ? "Audio muted (takes effect on next start)" : "Audio unmuted (takes effect on next start)");
     return;
   }
-  sendLog(streamId, muted ? "Muting audio..." : "Unmuting audio...");
-  // keepStatus=true so the UI stays "streaming" — the 100ms gap is absorbed by platform buffers.
-  hardKillAndRestart(streamId, 100, false /* forceNewUrl */, true /* keepStatus */);
+  if (proc.volumePipe) {
+    // Zero-restart mute — VolumeControlPipe on pipe:6 changes gain in-place.
+    // No FFmpeg reconnection, no stream interruption, no platform buffer gap.
+    const gain = computeGain(muted, currentOverlayState.liveAudioMuted, globalStreamVolume);
+    proc.volumePipe.setGain(gain);
+    sendLog(streamId, muted ? "Audio muted (live — no stream interruption)" : "Audio unmuted (live — no stream interruption)");
+  } else {
+    sendLog(streamId, muted ? "Audio muted (takes effect on next start)" : "Audio unmuted (takes effect on next start)");
+  }
 }
 
 export function isStreamActive(streamId: string): boolean {
