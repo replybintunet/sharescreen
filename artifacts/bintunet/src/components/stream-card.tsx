@@ -12,7 +12,7 @@ import {
   Play, Square, RotateCcw, Trash2, ChevronDown, ChevronUp,
   Volume2, VolumeX, Monitor, Smartphone, Settings2, Terminal,
   Video, Camera, Radio, Info, Wifi, Usb, HelpCircle, Youtube,
-  Link2, Copy, Check, BarChart2, Loader2,
+  Link2, Copy, Check, BarChart2, Loader2, Lock, Unlock, ShieldAlert,
 } from "lucide-react";
 import { SiTiktok } from "react-icons/si";
 import type { StreamConfig } from "@/types/schema";
@@ -268,6 +268,8 @@ export function StreamCard({
   const [settingsOpen, setSettingsOpen] = useState(true);
   const [logsOpen, setLogsOpen] = useState(false);
   const [showStats, setShowStats] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"stop" | "restart" | null>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
   const isActive = stream.status === "streaming" || stream.status === "reconnecting";
   const config = statusConfig[stream.status];
@@ -336,6 +338,19 @@ export function StreamCard({
                 <span className="text-muted-foreground/60">·</span>
                 <span className="text-muted-foreground">{procStats.mem}MB</span>
               </div>
+            )}
+            {/* Stream lock button — visible when live */}
+            {isActive && (
+              <Button
+                size="icon"
+                variant="ghost"
+                onClick={() => { setLocked((v) => !v); setPendingAction(null); }}
+                className={`w-7 h-7 transition-colors ${locked ? "text-amber-500 hover:text-amber-400" : "text-muted-foreground hover:text-amber-500"}`}
+                title={locked ? "Stream locked — click to unlock" : "Lock stream (prevents accidental stop/restart)"}
+                data-testid={`button-lock-${stream.id}`}
+              >
+                {locked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+              </Button>
             )}
             {stream.youtubeChannelId && (
               <Button
@@ -583,6 +598,45 @@ export function StreamCard({
             </CollapsibleContent>
           </Collapsible>
 
+          {/* Stream lock banner */}
+          {isActive && locked && pendingAction === null && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-400 text-xs font-semibold">
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              Stream locked — stop/restart blocked. Click the lock icon to unlock.
+            </div>
+          )}
+
+          {/* Confirmation prompt when locked and action pending */}
+          {isActive && locked && pendingAction !== null && (
+            <div className="flex flex-col gap-2 px-3 py-3 rounded-lg border border-red-500/40 bg-red-500/8 text-sm">
+              <div className="flex items-center gap-2 text-red-400 font-semibold">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                {pendingAction === "stop" ? "Stop the live stream?" : "Restart the live stream?"}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {pendingAction === "stop"
+                  ? "This will end the RTMP output. Viewers will lose the stream."
+                  : "This will briefly interrupt the RTMP output to reconnect."}
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => {
+                    if (pendingAction === "stop") onStop(stream.id);
+                    else onRestart(stream.id);
+                    setPendingAction(null);
+                  }}
+                >
+                  {pendingAction === "stop" ? "Yes, stop it" : "Yes, restart"}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setPendingAction(null)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2">
             {!isActive ? (
               <Button
@@ -600,18 +654,24 @@ export function StreamCard({
               <>
                 <Button
                   variant="destructive"
-                  onClick={() => onStop(stream.id)}
+                  onClick={() => {
+                    if (locked) { setPendingAction("stop"); return; }
+                    onStop(stream.id);
+                  }}
                   data-testid={`button-stop-${stream.id}`}
                 >
-                  <Square className="w-4 h-4 mr-2" />
+                  {locked ? <Lock className="w-4 h-4 mr-2" /> : <Square className="w-4 h-4 mr-2" />}
                   Stop
                 </Button>
                 <Button
                   variant="secondary"
-                  onClick={() => onRestart(stream.id)}
+                  onClick={() => {
+                    if (locked) { setPendingAction("restart"); return; }
+                    onRestart(stream.id);
+                  }}
                   data-testid={`button-restart-${stream.id}`}
                 >
-                  <RotateCcw className="w-4 h-4 mr-2" />
+                  {locked ? <Lock className="w-4 h-4 mr-2" /> : <RotateCcw className="w-4 h-4 mr-2" />}
                   Restart
                 </Button>
               </>

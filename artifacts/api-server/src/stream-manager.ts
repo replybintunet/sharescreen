@@ -295,8 +295,9 @@ export function updateStreamOverlays(patch: Partial<OverlayState>) {
         logger.info("Break decoder: ready but break no longer active — skipping");
         return;
       }
+      const mode = currentOverlayState.breakVideoMode;
       streamIds.forEach((id) => {
-        if (activeStreams.has(id)) startBreakDecoder(id, resolvedUrl, panX, panY);
+        if (activeStreams.has(id)) startBreakDecoder(id, resolvedUrl, panX, panY, mode);
       });
     };
 
@@ -703,6 +704,7 @@ function startBreakDecoder(
   videoUrl: string,
   panX: number,
   panY: number,
+  breakVideoMode?: string,
 ): void {
   const proc = activeStreams.get(streamId);
   if (!proc?.uiRenderer) return;
@@ -724,12 +726,24 @@ function startBreakDecoder(
   const panXF = (panX / 100).toFixed(4);
   const panYF = (panY / 100).toFixed(4);
 
-  // Scale to fill the output frame, then crop with pan offset — no black bars.
-  const vf = [
-    `scale='if(gt(iw/ih,${outW}/${outH}),trunc(oh*(iw/ih)/2)*2,${outW})':'if(gt(iw/ih,${outW}/${outH}),${outH},trunc(ow*(ih/iw)/2)*2)'`,
-    `crop=${outW}:${outH}:max(0\\,(iw-${outW})*${panXF}):max(0\\,(ih-${outH})*${panYF})`,
-    `format=rgba`,
-  ].join(",");
+  const mode = breakVideoMode ?? currentOverlayState.breakVideoMode ?? "fullscreen";
+
+  let vf: string;
+  if (mode === "live-bg" || mode === "gradient-bg") {
+    // Letterbox: preserve video aspect ratio with transparent bars so the BG pipe shows through.
+    vf = [
+      `scale=${outW}:${outH}:force_original_aspect_ratio=decrease`,
+      `pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:color=black@0.0`,
+      `format=rgba`,
+    ].join(",");
+  } else {
+    // fullscreen: scale to fill the output frame, then crop with pan offset — no black bars.
+    vf = [
+      `scale='if(gt(iw/ih,${outW}/${outH}),trunc(oh*(iw/ih)/2)*2,${outW})':'if(gt(iw/ih,${outW}/${outH}),${outH},trunc(ow*(ih/iw)/2)*2)'`,
+      `crop=${outW}:${outH}:max(0\\,(iw-${outW})*${panXF}):max(0\\,(ih-${outH})*${panYF})`,
+      `format=rgba`,
+    ].join(",");
+  }
 
   const isHttp = videoUrl.startsWith("http://") || videoUrl.startsWith("https://");
   const isHttps = videoUrl.startsWith("https://");
@@ -808,7 +822,7 @@ function startBreakDecoder(
       logger.info({ streamId }, "Break decoder exited — restarting");
       setTimeout(() => {
         if (currentOverlayState.breakActive && activeStreams.has(streamId)) {
-          startBreakDecoder(streamId, videoUrl, panX, panY);
+          startBreakDecoder(streamId, videoUrl, panX, panY, currentOverlayState.breakVideoMode);
         }
       }, 1000);
     } else {

@@ -478,6 +478,37 @@ function BreakPanel({
           {bs.breakVideoMode === "live-bg" && "Live stream shows through the letterbox bars around the video."}
           {bs.breakVideoMode === "gradient-bg" && "Animated gradient fills the letterbox bars behind the video."}
         </div>
+
+        {/* Gradient color pickers — only shown when gradient-bg is selected */}
+        {bs.breakVideoMode === "gradient-bg" && (
+          <div style={{ marginTop: 10, display: "flex", gap: 10, alignItems: "center" }}>
+            {(["bgGradient1", "bgGradient2"] as const).map((field, i) => (
+              <div key={field} style={{ flex: 1 }}>
+                <div style={{ fontSize: 10, color: "rgba(255,255,255,0.35)", marginBottom: 5, textTransform: "uppercase", letterSpacing: "0.07em" }}>
+                  BG Colour {i + 1}
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <input
+                    type="color"
+                    value={(bs as any)[field]}
+                    onChange={(e) => localUpdate({ [field]: e.target.value } as any)}
+                    style={{ width: 32, height: 26, borderRadius: 6, border: "1px solid rgba(255,255,255,0.12)", cursor: "pointer", background: "none" }}
+                  />
+                  <span style={{ fontSize: 10, fontFamily: "monospace", color: "rgba(255,255,255,0.45)" }}>
+                    {(bs as any)[field]}
+                  </span>
+                </div>
+              </div>
+            ))}
+            <div style={{ display: "flex", alignItems: "flex-end", paddingBottom: 2 }}>
+              <div style={{
+                width: 44, height: 26, borderRadius: 6,
+                background: `linear-gradient(135deg, ${bs.bgGradient1}, ${bs.bgGradient2})`,
+                border: "1px solid rgba(255,255,255,0.12)",
+              }} />
+            </div>
+          </div>
+        )}
       </div>
 
       {/* XY pan — position the break video within the output frame */}
@@ -641,6 +672,9 @@ function BreakPanel({
             breakStyle: bs.breakStyle,
             breakVideoUrl: bs.breakVideoUrl,
             breakVideoMode: bs.breakVideoMode,
+            bgGradient1: bs.bgGradient1,
+            bgGradient2: bs.bgGradient2,
+            bgGradientOpacity: bs.bgGradientOpacity,
           })}
           onDeactivate={() => stopOverlay({ breakActive: false })}
         />
