@@ -708,6 +708,109 @@ export async function registerBintunetRoutes(
     res.json(broadcastState);
   });
 
+  // ── Music URL resolve + proxy ─────────────────────────────────────────────
+  // In-memory store: token → { cdnUrl, contentType }
+  const musicProxyTokens = new Map<string, { cdnUrl: string; contentType: string }>();
+
+  app.post("/api/music/resolve", requireAuth, async (req: Request, res: Response): Promise<void> => {
+    const { url } = req.body as { url?: string };
+    if (!url?.trim()) { res.status(400).json({ error: "url is required" }); return; }
+
+    const { spawn } = await import("child_process");
+    const { getCookiesArgs } = await import("./youtube-source");
+    const cookieArgs = getCookiesArgs();
+
+    const args = [
+      "--get-url", "--get-title",
+      "--no-playlist",
+      "--format", "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio[ext=mp4]/bestaudio/best[ext=m4a]/best",
+      "--no-check-certificate",
+      "--socket-timeout", "20",
+      "--extractor-args", "youtube:player_client=ios,mweb,android;formats=missing_pot",
+      ...cookieArgs,
+      url.trim(),
+    ];
+
+    let stdout = "";
+    let stderr = "";
+
+    const proc = spawn("yt-dlp", args);
+    proc.stdout.on("data", (d: Buffer) => { stdout += d.toString(); });
+    proc.stderr.on("data", (d: Buffer) => { stderr += d.toString(); });
+
+    proc.on("error", (err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") { res.status(500).json({ error: "yt-dlp is not installed on the server." }); }
+      else { res.status(500).json({ error: err.message }); }
+    });
+
+    proc.on("close", async (code: number | null) => {
+      if (code !== 0) {
+        const msg = stderr.includes("Sign in") ? "YouTube requires sign-in to access this video. Upload a cookies.txt file in the Cookies tab." :
+                    stderr.includes("not a bot") ? "YouTube bot-detection triggered. Try uploading a cookies.txt file." :
+                    `yt-dlp exited with code ${code}: ${stderr.slice(0, 200)}`;
+        res.status(500).json({ error: msg });
+        return;
+      }
+
+      const lines = stdout.trim().split("\n").map((l) => l.trim()).filter(Boolean);
+      if (lines.length < 2) { res.status(500).json({ error: "yt-dlp returned unexpected output. Is this a valid video URL?" }); return; }
+
+      // Last line is the CDN URL, everything before is the title
+      const cdnUrl = lines[lines.length - 1];
+      const title = lines.slice(0, lines.length - 1).join(" ").trim();
+
+      // Sniff content-type from CDN URL
+      let contentType = "audio/mpeg";
+      if (cdnUrl.includes("mime=audio%2Fmp4") || cdnUrl.includes("mime=audio/mp4")) contentType = "audio/mp4";
+      else if (cdnUrl.includes("mime=audio%2Fwebm") || cdnUrl.includes("mime=audio/webm")) contentType = "audio/webm";
+
+      const token = crypto.randomUUID();
+      musicProxyTokens.set(token, { cdnUrl, contentType });
+      // Auto-expire after 4 hours
+      setTimeout(() => musicProxyTokens.delete(token), 4 * 60 * 60 * 1000);
+
+      res.json({ proxyUrl: `/api/music/proxy/${token}`, title });
+    });
+  });
+
+  app.get("/api/music/proxy/:token", requireAuth, async (req: Request, res: Response): Promise<void> => {
+    const entry = musicProxyTokens.get(String(req.params.token));
+    if (!entry) { res.status(404).json({ error: "Stream link expired or not found. Re-add the track." }); return; }
+
+    try {
+      const rangeHeader = req.headers.range;
+      const fetchHeaders: Record<string, string> = {
+        "User-Agent": "Mozilla/5.0 (compatible; BintuNet/1.0)",
+        "Accept": "*/*",
+      };
+      if (rangeHeader) fetchHeaders["Range"] = rangeHeader;
+
+      const upstream = await fetch(entry.cdnUrl, { headers: fetchHeaders });
+      res.status(upstream.status);
+      res.setHeader("Content-Type", upstream.headers.get("content-type") || entry.contentType);
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      const cl = upstream.headers.get("content-length");
+      if (cl) res.setHeader("Content-Length", cl);
+      const cr = upstream.headers.get("content-range");
+      if (cr) res.setHeader("Content-Range", cr);
+
+      if (!upstream.body) { res.end(); return; }
+      const reader = (upstream.body as any).getReader();
+      const pump = async () => {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!res.writableEnded) res.write(value);
+        }
+        if (!res.writableEnded) res.end();
+      };
+      pump().catch(() => { if (!res.writableEnded) res.end(); });
+    } catch (e: any) {
+      if (!res.headersSent) res.status(502).json({ error: `Proxy error: ${e?.message}` });
+    }
+  });
+
   // ── Break video upload ────────────────────────────────────────────────────
   app.post(
     "/api/upload/break-video",

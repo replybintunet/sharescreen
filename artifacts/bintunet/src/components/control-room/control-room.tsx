@@ -1036,14 +1036,44 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
     setMusicBroadcast(false);
   }, [musicVolume]);
 
-  const addMusicUrl = useCallback(() => {
+  const [musicResolving, setMusicResolving] = useState(false);
+
+  const isYtUrl = (u: string) =>
+    /youtube\.com|youtu\.be|soundcloud\.com|twitch\.tv|vimeo\.com/.test(u);
+
+  const addMusicUrl = useCallback(async () => {
     const url = musicAddUrl.trim();
     if (!url) return;
-    const title = musicAddTitle.trim() || url.split("/").pop() || "Track";
-    setPlaylist((prev) => [...prev, { id: crypto.randomUUID(), title, url }]);
-    setMusicAddUrl("");
-    setMusicAddTitle("");
     setMusicError(null);
+
+    // Direct audio file — add immediately
+    if (!isYtUrl(url)) {
+      const title = musicAddTitle.trim() || url.split("/").pop() || "Track";
+      setPlaylist((prev) => [...prev, { id: crypto.randomUUID(), title, url }]);
+      setMusicAddUrl("");
+      setMusicAddTitle("");
+      return;
+    }
+
+    // YouTube / SoundCloud / etc — resolve via backend
+    setMusicResolving(true);
+    try {
+      const res = await fetch("/api/music/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setMusicError(data.error ?? "Could not resolve URL"); return; }
+      const title = musicAddTitle.trim() || data.title || "Track";
+      setPlaylist((prev) => [...prev, { id: crypto.randomUUID(), title, url: data.proxyUrl }]);
+      setMusicAddUrl("");
+      setMusicAddTitle("");
+    } catch (e: any) {
+      setMusicError(`Network error: ${e?.message}`);
+    } finally {
+      setMusicResolving(false);
+    }
   }, [musicAddUrl, musicAddTitle]);
 
   const removeTrack = useCallback((id: string) => {
@@ -2467,14 +2497,16 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
                     value={musicAddUrl}
                     onChange={(e) => setMusicAddUrl(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") addMusicUrl(); }}
-                    placeholder="Direct audio URL (.mp3, .ogg, .wav…)"
+                    placeholder="YouTube link or direct audio URL (.mp3, .wav…)"
                     style={{ flex: 1, padding: "7px 10px", borderRadius: 7, fontSize: 12, background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", color: "#fff", outline: "none" }}
                   />
                   <button
-                    onClick={addMusicUrl}
-                    disabled={!musicAddUrl.trim()}
-                    style={{ padding: "7px 14px", borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: "pointer", background: "rgba(244,114,182,0.18)", border: "1px solid rgba(244,114,182,0.3)", color: "#f9a8d4", opacity: musicAddUrl.trim() ? 1 : 0.4 }}
-                  >Add</button>
+                    onClick={() => addMusicUrl()}
+                    disabled={!musicAddUrl.trim() || musicResolving}
+                    style={{ display: "flex", alignItems: "center", gap: 5, padding: "7px 14px", borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: "pointer", background: "rgba(244,114,182,0.18)", border: "1px solid rgba(244,114,182,0.3)", color: "#f9a8d4", opacity: (musicAddUrl.trim() && !musicResolving) ? 1 : 0.4, whiteSpace: "nowrap" }}
+                  >
+                    {musicResolving ? <><Loader2 size={12} style={{ animation: "cr-spin 1s linear infinite" }} /> Resolving…</> : "Add"}
+                  </button>
                 </div>
                 <button
                   onClick={() => musicFileInputRef.current?.click()}
