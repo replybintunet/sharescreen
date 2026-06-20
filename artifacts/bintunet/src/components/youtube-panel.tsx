@@ -61,7 +61,7 @@ const DEFAULT_H = 620;
 const HEADER_H = 42;
 
 export function YoutubePanel({
-  url, label, chatMessages, onClose, onFeatureMessage, onClearFeatured, featuredId,
+  url, label, chatMessages = [], onClose, onFeatureMessage, onClearFeatured, featuredId,
 }: YoutubePanelProps) {
   const videoId = extractVideoId(url);
   const [tab, setTab] = useState<"video" | "chat">("chat");
@@ -115,17 +115,16 @@ export function YoutubePanel({
     if (tab === "chat") chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, tab]);
 
-  const embedDomain = typeof window !== "undefined" ? window.location.hostname : "localhost";
   const videoSrc = videoId ? `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0` : null;
-  const chatSrc  = videoId ? `https://www.youtube.com/live_chat?v=${videoId}&embed_domain=${embedDomain}` : null;
 
   const panelStyle: React.CSSProperties = fullscreen
-    ? { position: "fixed", inset: 0, width: "100vw", height: "100vh", zIndex: 9100, display: "flex", flexDirection: "column", background: "#0a0a12", borderRadius: 0, border: "none", boxShadow: "none" }
+    ? { position: "fixed", inset: 0, zIndex: 9100, display: "flex", flexDirection: "column", background: "#0a0a12" }
     : {
         position: "fixed",
         left: pos.x,
         top: pos.y,
         width: size.w,
+        height: minimized ? HEADER_H : size.h,
         zIndex: 9000,
         userSelect: "none",
         display: "flex",
@@ -136,10 +135,6 @@ export function YoutubePanel({
         border: "1px solid rgba(255,255,255,0.09)",
         background: "#0a0a12",
       };
-
-  const bodyH = fullscreen
-    ? `calc(100vh - ${HEADER_H}px)`
-    : minimized ? "0px" : `${size.h - HEADER_H}px`;
 
   return (
     <div style={panelStyle} data-testid="youtube-panel">
@@ -200,7 +195,7 @@ export function YoutubePanel({
 
       {/* ── Body ──────────────────────────────────────────────────────────── */}
       {!minimized && (
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", height: bodyH }}>
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minHeight: 0 }}>
 
           {/* Video tab */}
           {tab === "video" && (
@@ -335,11 +330,11 @@ function MessageRow({ msg, isHovered, isFeatured, onHover, onFeature }: {
       {/* Avatar */}
       <div style={{
         width: 28, height: 28, borderRadius: "50%", flexShrink: 0,
-        background: msg.authorPhoto ? `url(${msg.authorPhoto}) center/cover` : color,
-        display: "flex", alignItems: "center", justifyContent: "center",
-        fontSize: 11, fontWeight: 800, color: "#fff",
+        backgroundColor: color,
         backgroundImage: msg.authorPhoto ? `url(${msg.authorPhoto})` : undefined,
         backgroundSize: "cover", backgroundPosition: "center",
+        display: "flex", alignItems: "center", justifyContent: "center",
+        fontSize: 11, fontWeight: 800, color: "#fff",
       }}>
         {!msg.authorPhoto && initial}
       </div>
@@ -412,10 +407,12 @@ function EmptyChat({ videoId }: { videoId: string | null }) {
   return (
     <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, padding: 24, textAlign: "center", color: "rgba(255,255,255,0.3)" }}>
       <MessageSquare style={{ width: 36, height: 36, opacity: 0.2 }} />
-      <p style={{ fontSize: 13, lineHeight: 1.5, margin: 0 }}>
-        {videoId
-          ? "No chat messages yet.\nMessages appear here when the stream is live and the YouTube channel is configured on the stream card."
-          : "Set a YouTube source URL to see live chat."}
+      <p style={{ fontSize: 13, lineHeight: 1.6, margin: 0 }}>
+        {videoId ? (
+          <>No chat messages yet.<br />Messages appear when the stream is live and the YouTube channel ID is set on the stream card.</>
+        ) : (
+          "Set a YouTube source URL to see live chat."
+        )}
       </p>
     </div>
   );
