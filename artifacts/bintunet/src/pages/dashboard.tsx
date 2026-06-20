@@ -142,6 +142,7 @@ export default function Dashboard() {
   const [streamLogs, setStreamLogs] = useState<Record<string, string[]>>({});
   const [streamStats, setStreamStats] = useState<Record<string, StreamStats>>({});
   const [streamChat, setStreamChat] = useState<Record<string, ChatMessage[]>>({});
+  const [streamProcStats, setStreamProcStats] = useState<Record<string, { cpu: number; mem: number }>>({});
   const [showInvite, setShowInvite] = useState(false);
   const [startingStreams, setStartingStreams] = useState<Set<string>>(new Set());
   const seenChatIds = useState<Record<string, Set<string>>>(() => ({}))[0];
@@ -201,6 +202,11 @@ export default function Dashboard() {
         }
       }
     });
+    const unsubProcStats = subscribe("proc_stats", (msg) => {
+      if (msg.streamId && msg.data) {
+        setStreamProcStats((prev) => ({ ...prev, [msg.streamId!]: { cpu: msg.data.cpu, mem: msg.data.mem } }));
+      }
+    });
     // Stream ended naturally (FFmpeg exited, no auto-restart) → remove card
     const unsubDeleted = subscribe("deleted", (msg) => {
       if (msg.streamId) {
@@ -209,6 +215,7 @@ export default function Dashboard() {
         setStreamLogs((prev) => { const n = { ...prev }; delete n[id]; return n; });
         setStreamStats((prev) => { const n = { ...prev }; delete n[id]; return n; });
         setStreamChat((prev) => { const n = { ...prev }; delete n[id]; return n; });
+        setStreamProcStats((prev) => { const n = { ...prev }; delete n[id]; return n; });
         delete seenChatIds[id];
       }
     });
@@ -228,7 +235,7 @@ export default function Dashboard() {
         });
       }
     });
-    return () => { unsubLog(); unsubStatus(); unsubStats(); unsubChat(); unsubDeleted(); unsubCameraLink(); };
+    return () => { unsubLog(); unsubStatus(); unsubStats(); unsubChat(); unsubProcStats(); unsubDeleted(); unsubCameraLink(); };
   }, [subscribe, seenChatIds]);
 
   const addStream = async () => {
@@ -282,6 +289,7 @@ export default function Dashboard() {
       setStreamLogs((prev) => { const n = { ...prev }; delete n[id]; return n; });
       setStreamStats((prev) => { const n = { ...prev }; delete n[id]; return n; });
       setStreamChat((prev) => { const n = { ...prev }; delete n[id]; return n; });
+      setStreamProcStats((prev) => { const n = { ...prev }; delete n[id]; return n; });
       delete seenChatIds[id];
       toast({ title: "Stream stopped", description: "All stream data cleared." });
     } catch (e: any) {
@@ -306,6 +314,7 @@ export default function Dashboard() {
       setStreamLogs((prev) => { const n = { ...prev }; delete n[id]; return n; });
       setStreamStats((prev) => { const n = { ...prev }; delete n[id]; return n; });
       setStreamChat((prev) => { const n = { ...prev }; delete n[id]; return n; });
+      setStreamProcStats((prev) => { const n = { ...prev }; delete n[id]; return n; });
       delete seenChatIds[id];
       toast({ title: "Stream removed" });
     } catch (e: any) {
@@ -442,6 +451,7 @@ export default function Dashboard() {
                 stream={stream}
                 logs={streamLogs[stream.id] || []}
                 stats={streamStats[stream.id] ?? null}
+                procStats={streamProcStats[stream.id]}
                 chatMessages={streamChat[stream.id] || []}
                 onStart={startStream}
                 onStop={stopStream}

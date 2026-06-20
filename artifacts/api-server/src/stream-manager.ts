@@ -1,4 +1,4 @@
-import { ChildProcess, spawn } from "child_process";
+import { ChildProcess, spawn, exec } from "child_process";
 import { storage } from "./storage";
 import { logger } from "./lib/logger";
 import { getTikTokStreamUrl } from "./tiktok-extractor";
@@ -163,6 +163,7 @@ interface StreamProcess {
   autoRestart: boolean;
   watchdog?: NodeJS.Timeout;
   stallWatchdog?: NodeJS.Timeout;
+  statsInterval?: NodeJS.Timeout; // polls CPU+RAM for the FFmpeg PID every 3s
   inputUrl?: string;
   sourceType?: string;
   urlExpired?: boolean;
@@ -809,9 +810,25 @@ function purgeUploadsDir(): void {
   }
 }
 
+function startProcStatsPolling(streamId: string, pid: number): NodeJS.Timeout {
+  return setInterval(() => {
+    exec(`ps -p ${pid} -o %cpu=,rss=`, (err, stdout) => {
+      if (err) return; // process gone — interval will be cleared in cleanupStreamProc
+      const parts = stdout.trim().split(/\s+/);
+      if (parts.length < 2) return;
+      const cpu = parseFloat(parts[0]);
+      const mem = Math.round(parseInt(parts[1], 10) / 1024); // KB → MB
+      if (!isNaN(cpu) && !isNaN(mem)) {
+        broadcastStream(streamId, "proc_stats", { cpu, mem });
+      }
+    });
+  }, 3000);
+}
+
 function cleanupStreamProc(streamId: string, proc: StreamProcess) {
   if (proc.watchdog) clearTimeout(proc.watchdog);
   if (proc.stallWatchdog) clearInterval(proc.stallWatchdog);
+  if (proc.statsInterval) clearInterval(proc.statsInterval);
   proc.bgRenderer?.stop();
   proc.uiRenderer?.stop();
   if (proc.micPipe) {
@@ -1090,6 +1107,10 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
       }
     }, startupTimeout);
 
+    const statsInterval = ffmpegProc.pid
+      ? startProcStatsPolling(streamId, ffmpegProc.pid)
+      : undefined;
+
     activeStreams.set(streamId, {
       ffmpegProcess: ffmpegProc,
       bgRenderer,
@@ -1099,6 +1120,7 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
       muted: stream.muted,
       autoRestart: stream.autoRestart,
       watchdog,
+      statsInterval,
       inputUrl,
       sourceType,
     });

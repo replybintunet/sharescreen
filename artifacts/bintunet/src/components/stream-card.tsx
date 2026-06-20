@@ -35,6 +35,7 @@ interface StreamCardProps {
   stream: StreamConfig;
   logs: string[];
   stats: { subs: string | null; viewers: string | null; hasChat: boolean } | null;
+  procStats?: { cpu: number; mem: number };
   chatMessages: ChatMessage[];
   onStart: (id: string) => void;
   onStop: (id: string) => void;
@@ -260,7 +261,7 @@ function canStart(stream: StreamConfig): boolean {
 }
 
 export function StreamCard({
-  stream, logs, stats, chatMessages,
+  stream, logs, stats, procStats, chatMessages,
   onStart, onStop, onRestart, onDelete, onUpdate, onToggleMute, index,
   isStarting = false,
 }: StreamCardProps) {
@@ -314,6 +315,28 @@ export function StreamCard({
             </Badge>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            {isActive && procStats && (
+              <div
+                className="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border"
+                style={{
+                  background: "rgba(var(--muted)/0.4)",
+                  borderColor: "rgba(var(--border)/0.6)",
+                }}
+                title="FFmpeg CPU & RAM usage"
+              >
+                <span
+                  className={
+                    procStats.cpu > 80 ? "text-red-500" :
+                    procStats.cpu > 50 ? "text-amber-500" :
+                    "text-emerald-500"
+                  }
+                >
+                  {procStats.cpu.toFixed(1)}%
+                </span>
+                <span className="text-muted-foreground/60">·</span>
+                <span className="text-muted-foreground">{procStats.mem}MB</span>
+              </div>
+            )}
             {stream.youtubeChannelId && (
               <Button
                 size="icon"
