@@ -577,21 +577,27 @@ function buildFFmpegArgs(
     ].join(";");
   }
 
-  // Scale video to fit within the output frame (no padding).
-  // The overlay filter centres it over the gradient — areas around the video
-  // show the gradient naturally without any alpha/transparency needed.
-  // Break video is handled via breakVideoOverrides — it replaces input 0 on a fast restart.
-  const videoSrcFilter = `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=decrease,setsar=1[_src]`;
+  // Scale video to fit within the output frame, then pad to full output size
+  // with transparent (alpha=0) pixels.  This makes the letterbox bars fully
+  // transparent so the gradient layer behind shows through them while the
+  // video pixels remain opaque — gradient visible in bars, not on the video.
+  const videoSrcFilter = [
+    `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=decrease`,
+    `pad=${scaleW}:${scaleH}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
+    `setsar=1`,
+    `format=rgba[_src]`,
+  ].join(",");
 
   const filterGraph = [
     videoSrcFilter,
-    // Centre video on black base — letterbox bars stay black here.
-    `[1:v][_src]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2:eof_action=pass[_withvideo]`,
-    // Gradient blobs composited OVER the video with alpha blending.
-    // Semi-transparent blobs (alpha 0–0.72) let the video show through while
-    // tinting corners/edges with colour — visible even when video fills the frame.
+    // Gradient pipe — sits behind the video as a solid background.
     `[3:v]format=rgba,scale=${scaleW}:${scaleH}[_bg]`,
-    `[_withvideo][_bg]overlay=0:0:format=auto[_composed]`,
+    // Black base + gradient on top → [_base]
+    `[1:v][_bg]overlay=0:0:format=auto[_base]`,
+    // Video (full-frame RGBA, transparent bars) over gradient.
+    // Transparent bars let the gradient colour show through;
+    // opaque video pixels cover the gradient only where the video is.
+    `[_base][_src]overlay=0:0:format=auto:eof_action=pass[_composed]`,
     `[4:v]scale=${scaleW}:${scaleH}[_ui]`,
     `[_composed][_ui]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[_final]`,
     audioFilter,
