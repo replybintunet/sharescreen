@@ -637,10 +637,56 @@ export class OverlayRenderer {
 
   private drawBackground() {
     const { ctx, W, H, state } = this;
-    const g = ctx.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, state.bgGradient1 || "#0f0c29");
-    g.addColorStop(1, state.bgGradient2 || "#302b63");
-    ctx.fillStyle = g;
+
+    const hexToRgb = (hex: string): [number, number, number] => {
+      const h = (hex.startsWith("#") ? hex.slice(1) : hex).padEnd(6, "0");
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    };
+
+    const c1 = state.bgGradient1 || "#6d28d9";
+    const c2 = state.bgGradient2 || "#0891b2";
+    const [r1, g1, b1] = hexToRgb(c1);
+    const [r2, g2, b2] = hexToRgb(c2);
+    // Accent: midpoint blend of the two colours
+    const rA = Math.round((r1 + r2) / 2);
+    const gA = Math.round((g1 + g2) / 2);
+    const bA = Math.round((b1 + b2) / 2);
+
+    // ── Dark violet base canvas (matches FFmpeg: color=c=0x040010) ──────────
+    ctx.fillStyle = "#040010";
+    ctx.fillRect(0, 0, W, H);
+
+    // ── Primary colour blob — top-left (matches purple glow drawbox + gblur) ─
+    const grad1 = ctx.createRadialGradient(
+      W * 0.18, H * 0.18, 0,
+      W * 0.18, H * 0.18, W * 0.55,
+    );
+    grad1.addColorStop(0, `rgba(${r1},${g1},${b1},0.72)`);
+    grad1.addColorStop(0.45, `rgba(${r1},${g1},${b1},0.38)`);
+    grad1.addColorStop(1, `rgba(${r1},${g1},${b1},0)`);
+    ctx.fillStyle = grad1;
+    ctx.fillRect(0, 0, W, H);
+
+    // ── Secondary colour blob — bottom-right (matches cyan glow drawbox) ────
+    const grad2 = ctx.createRadialGradient(
+      W * 0.82, H * 0.82, 0,
+      W * 0.82, H * 0.82, W * 0.6,
+    );
+    grad2.addColorStop(0, `rgba(${r2},${g2},${b2},0.6)`);
+    grad2.addColorStop(0.45, `rgba(${r2},${g2},${b2},0.28)`);
+    grad2.addColorStop(1, `rgba(${r2},${g2},${b2},0)`);
+    ctx.fillStyle = grad2;
+    ctx.fillRect(0, 0, W, H);
+
+    // ── Accent blob — centre (matches magenta centre drawbox) ───────────────
+    const grad3 = ctx.createRadialGradient(
+      W * 0.5, H * 0.5, 0,
+      W * 0.5, H * 0.5, W * 0.38,
+    );
+    grad3.addColorStop(0, `rgba(${rA},${gA},${bA},0.32)`);
+    grad3.addColorStop(0.5, `rgba(${rA},${gA},${bA},0.14)`);
+    grad3.addColorStop(1, `rgba(${rA},${gA},${bA},0)`);
+    ctx.fillStyle = grad3;
     ctx.fillRect(0, 0, W, H);
   }
 
