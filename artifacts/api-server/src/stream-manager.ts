@@ -164,6 +164,7 @@ interface StreamProcess {
   watchdog?: NodeJS.Timeout;
   stallWatchdog?: NodeJS.Timeout;
   statsInterval?: NodeJS.Timeout; // polls CPU+RAM for the FFmpeg PID every 3s
+  prefetchTimer?: NodeJS.Timeout; // fires before URL expires — pre-fetches a fresh URL, then seamlessly restarts
   inputUrl?: string;
   sourceType?: string;
   urlExpired?: boolean;
@@ -177,7 +178,9 @@ interface CachedUrl {
   sourceType: "tiktok" | "youtube" | "camera";
   resolvedAt: number;
 }
-const URL_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+// TikTok/YouTube URLs typically last 10-30 min. Cache for 10 min so fast
+// restarts reuse the URL while proactive pre-fetch keeps it always fresh.
+const URL_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const urlCache = new Map<string, CachedUrl>();
 
 function getCachedUrl(streamId: string): CachedUrl | null {
@@ -599,7 +602,9 @@ function buildFFmpegArgs(
     // Video (full-frame RGBA, transparent bars) over gradient.
     // Transparent bars let the gradient colour show through;
     // opaque video pixels cover the gradient only where the video is.
-    `[_base][_src]overlay=0:0:format=auto:eof_action=pass[_composed]`,
+    // eof_action=repeat: freeze last video frame when source drops (instead of
+    // black) — keeps the stream looking alive during brief reconnect gaps.
+    `[_base][_src]overlay=0:0:format=auto:eof_action=repeat[_composed]`,
     `[4:v]scale=${scaleW}:${scaleH}[_ui]`,
     `[_composed][_ui]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[_final]`,
     audioFilter,
@@ -683,7 +688,9 @@ async function resolveInputUrl(
 }
 
 // ── Frame-stall watchdog ──────────────────────────────────────────────────────
-const STALL_TIMEOUT_MS = 30_000;
+// 15 s: fast enough to catch a dead TikTok source before the YouTube platform
+// buffer drains (~20-30 s), while loose enough to survive brief HLS segment gaps.
+const STALL_TIMEOUT_MS = 15_000;
 
 function makeStallWatchdog(
   streamId: string,
@@ -889,6 +896,7 @@ function cleanupStreamProc(streamId: string, proc: StreamProcess) {
   if (proc.watchdog) clearTimeout(proc.watchdog);
   if (proc.stallWatchdog) clearInterval(proc.stallWatchdog);
   if (proc.statsInterval) clearInterval(proc.statsInterval);
+  if (proc.prefetchTimer) clearTimeout(proc.prefetchTimer);
   proc.bgRenderer?.stop();
   proc.uiRenderer?.stop();
   if (proc.micPipe) {
@@ -1052,6 +1060,57 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
             const liveProc = activeStreams.get(streamId);
             if (liveProc) liveProc.streamStartTime = Date.now();
 
+            // ── Proactive URL pre-fetch for 24/7 TikTok/YouTube streaming ─────
+            // Schedule a background URL refresh 8 minutes after going live.
+            // The old FFmpeg keeps running uninterrupted while the new URL is
+            // fetched (takes 5-35 s). Once in cache, we do a fast restart
+            // (~300 ms kill + ~3-5 s FFmpeg startup) — invisible behind the
+            // YouTube/Facebook platform buffer (~10-30 s).
+            // This eliminates the 50-60 s black-screen gap that used to happen
+            // when TikTok URLs expired mid-stream.
+            if (sourceType !== "camera") {
+              const schedulePrefetch = (intervalMs: number) => {
+                const timer = setTimeout(async () => {
+                  const currentProc = activeStreams.get(streamId);
+                  if (!currentProc || currentProc.ffmpegProcess !== ffmpegProc) return;
+
+                  sendLog(streamId, `[prefetch] Pre-fetching fresh source URL for 24/7 continuity...`);
+                  try {
+                    // Force a fresh resolution — bypasses any stale cache entry
+                    urlCache.delete(streamId);
+                    const resolved = await resolveInputUrl(stream, false);
+                    urlCache.set(streamId, {
+                      url: resolved.url,
+                      sourceType: resolved.sourceType as "tiktok" | "youtube" | "camera",
+                      resolvedAt: Date.now(),
+                    });
+                    sendLog(streamId, `[prefetch] Fresh URL ready — performing seamless source refresh...`);
+
+                    const stillRunning = activeStreams.get(streamId);
+                    if (stillRunning?.ffmpegProcess === ffmpegProc) {
+                      // keepStatus=true: UI stays "streaming" — no flash of "reconnecting"
+                      hardKillAndRestart(streamId, 300, false /* use cached URL */, true /* keepStatus */);
+                    }
+                  } catch (e: any) {
+                    sendLog(streamId, `[prefetch] URL refresh failed (${e.message?.slice(0, 120)}) — will retry in 4 min`);
+                    // Retry sooner on failure so we don't hit an expired URL cold
+                    const retryProc = activeStreams.get(streamId);
+                    if (retryProc?.ffmpegProcess === ffmpegProc) {
+                      retryProc.prefetchTimer = undefined;
+                      schedulePrefetch(4 * 60 * 1000);
+                    }
+                  }
+                }, intervalMs);
+
+                const runningProc = activeStreams.get(streamId);
+                if (runningProc) runningProc.prefetchTimer = timer;
+              };
+
+              // First refresh at 8 minutes; subsequent ones happen via hardKillAndRestart
+              // (which calls cleanupStreamProc → clears timer, then startStream sets a new one)
+              schedulePrefetch(8 * 60 * 1000);
+            }
+
             const camUrl = cameraLinks.get(streamId);
             if (camUrl) broadcastStream(streamId, "camera_link", { url: camUrl });
 
@@ -1090,10 +1149,15 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
           trimmed.includes("404 Not Found") ||
           trimmed.includes("403 Forbidden")
         ) {
+          urlCache.delete(streamId);
           const proc = activeStreams.get(streamId);
           if (proc) proc.urlExpired = true;
-          urlCache.delete(streamId);
-          sendLog(streamId, `Stream URL expired or unavailable — fetching fresh URL on restart...`);
+          sendLog(streamId, `Source URL expired — restarting immediately with a fresh URL...`);
+          // Restart NOW (don't wait for stall watchdog — that would leave YouTube
+          // black for up to 15 s while FFmpeg retries the dead URL repeatedly).
+          if (proc?.ffmpegProcess === ffmpegProc) {
+            hardKillAndRestart(streamId, 300, true /* forceNewUrl */);
+          }
           return;
         }
 
@@ -1208,6 +1272,7 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
       autoRestart: stream.autoRestart,
       watchdog,
       statsInterval,
+      // prefetchTimer is set later inside the gotFrames block (after ffmpegProc is running)
       inputUrl,
       sourceType,
     });
