@@ -710,18 +710,24 @@ export class OverlayRenderer {
     const effPos = this.pos(state.subsPosition, state.mobileSubsPosition);
     const x = this.px(effPos.x, W);
     const y = this.px(effPos.y, H);
-    const fs = Math.round(Math.min(W, H) * 0.062);
-    ctx.fillStyle = "#fff";
-    ctx.font = `bold ${fs}px sans-serif`;
+    const fs = Math.round(Math.min(W, H) * (this.isVertical ? 0.07 : 0.055));
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.shadowColor = "rgba(0,0,0,0.8)";
-    ctx.shadowBlur = 8;
+    // Strong drop-shadow so text is readable on any background
+    ctx.shadowColor = "rgba(0,0,0,0.95)";
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetX = 1;
+    ctx.shadowOffsetY = 1;
+    ctx.fillStyle = "#fff";
+    ctx.font = `bold ${fs}px sans-serif`;
     ctx.fillText(state.subs!, x, y);
     ctx.shadowBlur = 0;
-    ctx.fillStyle = "rgba(255,255,255,0.55)";
-    ctx.font = `${Math.round(fs * 0.38)}px sans-serif`;
-    ctx.fillText("SUBSCRIBERS", x, y + fs + 4);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = "rgba(255,255,255,0.5)";
+    ctx.font = `bold ${Math.round(fs * 0.33)}px sans-serif`;
+    ctx.fillText("SUBSCRIBERS", x, y + fs + 5);
+    ctx.textBaseline = "alphabetic";
   }
 
   private drawAnimatedCounter(t: number) {
@@ -729,26 +735,43 @@ export class OverlayRenderer {
     const effPos = this.pos(state.subsPosition, state.mobileSubsPosition);
     const x = this.px(effPos.x, W);
     const y = this.px(effPos.y, H);
-    const bw = Math.round(W * 0.22);
-    const bh = Math.round(H * 0.1);
-    const glow = 0.5 + 0.5 * Math.sin(t * 2.5);
-    ctx.fillStyle = "rgba(0,0,0,0.78)";
+    const bw = Math.round(W * (this.isVertical ? 0.42 : 0.22));
+    const bh = Math.round(H * (this.isVertical ? 0.1 : 0.1));
+    const pulse = 0.5 + 0.5 * Math.sin(t * 2.2);
+    // Dark background
+    ctx.fillStyle = "rgba(8,8,10,0.95)";
     ctx.fillRect(x, y, bw, bh);
-    ctx.strokeStyle = `rgba(167,139,250,${0.4 + glow * 0.5})`;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x, y, bw, bh);
-    ctx.shadowColor = `rgba(167,139,250,${glow * 0.6})`;
-    ctx.shadowBlur = 12;
-    const fs = Math.round(bh * 0.44);
+    // Red top accent stripe — brightness pulses
+    ctx.fillStyle = `rgba(204,0,1,${0.7 + pulse * 0.3})`;
+    ctx.fillRect(x, y, bw, 3);
+    // Subscriber count
+    const fs = Math.round(bh * 0.42);
+    ctx.shadowColor = `rgba(255,255,255,${pulse * 0.15})`;
+    ctx.shadowBlur = pulse * 6;
     ctx.fillStyle = "#fff";
     ctx.font = `bold ${fs}px sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(state.subs!, x + bw / 2, y + bh * 0.43);
+    ctx.fillText(state.subs!, x + bw / 2, y + bh * 0.42);
     ctx.shadowBlur = 0;
-    ctx.fillStyle = "rgba(167,139,250,0.85)";
-    ctx.font = `bold ${Math.round(bh * 0.22)}px sans-serif`;
-    ctx.fillText("SUBSCRIBERS", x + bw / 2, y + bh * 0.77);
+    // LIVE dot + SUBSCRIBERS label
+    const labelFs = Math.round(bh * 0.2);
+    ctx.font = `bold ${labelFs}px sans-serif`;
+    const labelW = ctx.measureText("SUBSCRIBERS").width;
+    const dotR = Math.round(labelFs * 0.38);
+    const totalW = dotR * 2 + 6 + labelW;
+    const lx = x + bw / 2 - totalW / 2;
+    const ly = y + bh * 0.79;
+    // Pulsing red dot
+    ctx.fillStyle = `rgba(204,0,1,${0.7 + pulse * 0.3})`;
+    ctx.beginPath();
+    ctx.arc(lx + dotR, ly, dotR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.45)";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("SUBSCRIBERS", lx + dotR * 2 + 6, ly);
+    ctx.textBaseline = "alphabetic";
   }
 
   private drawCardBadge() {
@@ -756,38 +779,47 @@ export class OverlayRenderer {
     const effPos = this.pos(state.subsPosition, state.mobileSubsPosition);
     const x = this.px(effPos.x, W);
     const y = this.px(effPos.y, H);
-    const bw = Math.round(W * 0.26);
-    const bh = Math.round(H * 0.11);
-    const iconSz = Math.round(bh * 0.56);
-    const g = ctx.createLinearGradient(x, y, x + bw, y + bh);
-    g.addColorStop(0, "rgba(20,20,40,0.88)");
-    g.addColorStop(1, "rgba(40,20,80,0.85)");
-    ctx.fillStyle = g;
+    const bw = Math.round(W * (this.isVertical ? 0.52 : 0.28));
+    const bh = Math.round(H * (this.isVertical ? 0.1 : 0.11));
+    const pad = Math.round(bh * 0.15);
+    const iconD = Math.round(bh * 0.62); // diameter of play-button circle
+    // Dark card background
+    ctx.fillStyle = "rgba(8,8,10,0.95)";
     ctx.fillRect(x, y, bw, bh);
-    ctx.strokeStyle = "rgba(167,139,250,0.35)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x, y, bw, bh);
-    const cx2 = x + bh / 2;
+    // Subtle red bottom edge
+    ctx.fillStyle = "rgba(204,0,1,0.6)";
+    ctx.fillRect(x, y + bh - 2, bw, 2);
+    // Red circular play-button icon
+    const cx2 = x + pad + iconD / 2;
     const cy2 = y + bh / 2;
-    ctx.fillStyle = "#a78bfa";
+    ctx.fillStyle = "#cc0001";
     ctx.beginPath();
-    ctx.arc(cx2, cy2, iconSz / 2, 0, Math.PI * 2);
+    ctx.arc(cx2, cy2, iconD / 2, 0, Math.PI * 2);
     ctx.fill();
+    // Triangle play mark
+    const tw = Math.round(iconD * 0.38);
+    const th = Math.round(iconD * 0.44);
     ctx.fillStyle = "#fff";
-    ctx.font = `bold ${Math.round(iconSz * 0.5)}px sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("▶", cx2, cy2);
-    const tx = x + bh + 8;
-    ctx.fillStyle = "rgba(255,255,255,0.55)";
-    ctx.font = `${Math.round(bh * 0.2)}px sans-serif`;
+    ctx.beginPath();
+    ctx.moveTo(cx2 - tw * 0.35 + 2, cy2 - th / 2);
+    ctx.lineTo(cx2 - tw * 0.35 + 2 + tw, cy2);
+    ctx.lineTo(cx2 - tw * 0.35 + 2, cy2 + th / 2);
+    ctx.closePath();
+    ctx.fill();
+    // Text area
+    const tx = x + pad + iconD + Math.round(bh * 0.12);
+    const labelFs = Math.round(bh * 0.2);
+    ctx.fillStyle = "rgba(255,255,255,0.45)";
+    ctx.font = `bold ${labelFs}px sans-serif`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillText("SUBSCRIBERS", tx, y + bh * 0.14);
+    ctx.fillText("SUBSCRIBERS", tx, y + bh * 0.13);
+    const numFs = Math.round(bh * 0.42);
     ctx.fillStyle = "#fff";
-    ctx.font = `bold ${Math.round(bh * 0.42)}px sans-serif`;
+    ctx.font = `bold ${numFs}px sans-serif`;
     ctx.textBaseline = "middle";
-    ctx.fillText(state.subs!, tx, y + bh * 0.6);
+    ctx.fillText(state.subs!, tx, y + bh * 0.62);
+    ctx.textBaseline = "alphabetic";
   }
 
   private drawHUDCounter() {
@@ -795,17 +827,32 @@ export class OverlayRenderer {
     const effPos = this.pos(state.subsPosition, state.mobileSubsPosition);
     const x = this.px(effPos.x, W);
     const y = this.px(effPos.y, H);
-    const bh = Math.max(20, Math.round(H * 0.038));
-    const bw = Math.round(W * 0.14);
-    ctx.fillStyle = "rgba(0,0,0,0.82)";
-    ctx.fillRect(x, y, bw, bh);
-    ctx.fillStyle = "#a78bfa";
-    ctx.fillRect(x, y, 3, bh);
+    const bh = Math.max(24, Math.round(H * (this.isVertical ? 0.045 : 0.038)));
+    const accentW = 4;
+    const numFs = Math.round(bh * 0.48);
+    const labelFs = Math.round(bh * 0.28);
+    ctx.font = `bold ${numFs}px sans-serif`;
+    const numW = ctx.measureText(state.subs!).width;
+    ctx.font = `bold ${labelFs}px sans-serif`;
+    const labelW = ctx.measureText("SUBS").width;
+    const bw = accentW + numW + labelW + 26;
+    // Dark background
+    ctx.fillStyle = "rgba(8,8,10,0.92)";
+    ctx.fillRect(x + accentW, y, bw, bh);
+    // Red left accent bar
+    ctx.fillStyle = "#cc0001";
+    ctx.fillRect(x, y, accentW, bh);
+    // Count
     ctx.fillStyle = "#fff";
-    ctx.font = `bold ${Math.round(bh * 0.5)}px sans-serif`;
+    ctx.font = `bold ${numFs}px sans-serif`;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(`SUBS: ${state.subs}`, x + 8, y + bh / 2);
+    ctx.fillText(state.subs!, x + accentW + 8, y + bh / 2);
+    // "SUBS" label
+    ctx.fillStyle = "rgba(255,255,255,0.4)";
+    ctx.font = `bold ${labelFs}px sans-serif`;
+    ctx.fillText("SUBS", x + accentW + 8 + numW + 8, y + bh / 2);
+    ctx.textBaseline = "alphabetic";
   }
 
   private drawGoalBar() {
@@ -813,39 +860,57 @@ export class OverlayRenderer {
     const effPos = this.pos(state.subsPosition, state.mobileSubsPosition);
     const x = this.px(effPos.x, W);
     const y = this.px(effPos.y, H);
-    const bw = Math.round(W * 0.3);
-    const bh = Math.round(H * 0.075);
+    const bw = Math.round(W * (this.isVertical ? 0.55 : 0.3));
+    const bh = Math.round(H * (this.isVertical ? 0.085 : 0.075));
     const rawSubs = state.subs || "0";
     let currentNum = parseFloat(rawSubs);
     if (rawSubs.endsWith("M")) currentNum *= 1_000_000;
     else if (rawSubs.endsWith("K")) currentNum *= 1_000;
     const progress = Math.min(1, currentNum / Math.max(1, state.subsGoal));
-    ctx.fillStyle = "rgba(0,0,0,0.82)";
+    const pct = Math.round(progress * 100);
+    const goalFmt = this.formatGoal(state.subsGoal);
+    const pad = 10;
+    // Dark card
+    ctx.fillStyle = "rgba(8,8,10,0.95)";
     ctx.fillRect(x, y, bw, bh);
-    const barY = y + bh * 0.58;
-    const barH = Math.round(bh * 0.2);
-    const barX = x + 8;
-    const barW = bw - 16;
-    ctx.fillStyle = "rgba(255,255,255,0.12)";
-    ctx.fillRect(barX, barY, barW, barH);
-    const fg = ctx.createLinearGradient(barX, barY, barX + barW, barY);
-    fg.addColorStop(0, "#667eea"); fg.addColorStop(1, "#a78bfa");
-    ctx.fillStyle = fg;
-    ctx.fillRect(barX, barY, Math.round(barW * progress), barH);
+    // Red top stripe
+    ctx.fillStyle = "#cc0001";
+    ctx.fillRect(x, y, bw, 3);
+    // Top row: count + goal + percentage
     const fs = Math.round(bh * 0.3);
-    ctx.fillStyle = "#fff";
     ctx.font = `bold ${fs}px sans-serif`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillText(rawSubs, x + 8, y + bh * 0.08);
-    const goalFmt = this.formatGoal(state.subsGoal);
-    ctx.fillStyle = "rgba(255,255,255,0.45)";
-    ctx.font = `${Math.round(fs * 0.8)}px sans-serif`;
-    ctx.fillText(` / ${goalFmt} goal`, x + 8 + ctx.measureText(rawSubs).width, y + bh * 0.12);
-    ctx.fillStyle = "rgba(167,139,250,0.9)";
-    ctx.font = `bold ${Math.round(fs * 0.7)}px sans-serif`;
+    ctx.fillStyle = "#fff";
+    ctx.fillText(rawSubs, x + pad, y + bh * 0.1);
+    const numW = ctx.measureText(rawSubs).width;
+    ctx.fillStyle = "rgba(255,255,255,0.4)";
+    ctx.font = `${Math.round(fs * 0.78)}px sans-serif`;
+    ctx.fillText(` / ${goalFmt} goal`, x + pad + numW, y + bh * 0.13);
+    ctx.fillStyle = "#cc0001";
+    ctx.font = `bold ${Math.round(fs * 0.75)}px sans-serif`;
     ctx.textAlign = "right";
-    ctx.fillText(`${Math.round(progress * 100)}%`, x + bw - 8, y + bh * 0.1);
+    ctx.fillText(`${pct}%`, x + bw - pad, y + bh * 0.1);
+    // Progress track
+    const barY = y + bh * 0.58;
+    const barH = Math.max(3, Math.round(bh * 0.18));
+    const barX = x + pad;
+    const barW = bw - pad * 2;
+    ctx.fillStyle = "rgba(255,255,255,0.1)";
+    ctx.fillRect(barX, barY, barW, barH);
+    // Red fill
+    const fg = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+    fg.addColorStop(0, "#cc0001");
+    fg.addColorStop(1, "#ff3333");
+    ctx.fillStyle = fg;
+    ctx.fillRect(barX, barY, Math.round(barW * progress), barH);
+    // SUBSCRIBERS label
+    ctx.fillStyle = "rgba(255,255,255,0.35)";
+    ctx.font = `bold ${Math.round(fs * 0.65)}px sans-serif`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillText("SUBSCRIBERS", x + pad, y + bh - Math.round(bh * 0.06));
+    ctx.textBaseline = "alphabetic";
   }
 
   private formatGoal(n: number): string {

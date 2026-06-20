@@ -1021,50 +1021,179 @@ function StatsBar({ subs, viewers, pos, isMobile }: {
 
 /* ─── Subscriber count overlay (stage page) ─── */
 
+const SUBS_KEYFRAMES = `
+  @keyframes subs-pop    { from{opacity:0;transform:translateY(6px) scale(0.95)} to{opacity:1;transform:translateY(0) scale(1)} }
+  @keyframes subs-slide  { from{opacity:0;transform:translateX(-10px)} to{opacity:1;transform:translateX(0)} }
+  @keyframes subs-scale  { from{opacity:0;transform:scale(0.88)} to{opacity:1;transform:scale(1)} }
+  @keyframes subs-pulse  { 0%,100%{opacity:1} 50%{opacity:0.45} }
+  @keyframes subs-border { 0%,100%{box-shadow:0 0 18px rgba(204,0,1,0.12),0 4px 20px rgba(0,0,0,0.6)} 50%{box-shadow:0 0 28px rgba(204,0,1,0.28),0 4px 20px rgba(0,0,0,0.6)} }
+`;
+
 function SubsDisplay({ subs, subsStyle, pos, isMobile }: {
   subs: string | null; subsStyle: string;
   pos?: OverlayPosition; isMobile?: boolean;
 }) {
   if (!subs) return null;
+  const sm = !!isMobile;
   const posStyle: React.CSSProperties = pos
-    ? { left: `${pos.x}%`, top: `${pos.y}%` }
-    : { top: 16, right: isMobile ? 8 : 80 };
+    ? { position: "fixed", left: `${pos.x}%`, top: `${pos.y}%`, zIndex: 20 }
+    : { position: "fixed", top: sm ? 12 : 20, right: sm ? 8 : 80, zIndex: 20 };
 
+  /* ── Minimal: floating text, no card ── */
   if (subsStyle === "Minimal") {
     return (
-      <div style={{ position: "fixed", ...posStyle, zIndex: 20, animation: "subs-pop 0.4s cubic-bezier(0.34,1.56,0.64,1)" }}>
-        <div style={{ color: "#a78bfa", fontSize: isMobile ? 16 : 22, fontWeight: 900, fontVariantNumeric: "tabular-nums", textShadow: "0 0 20px rgba(167,139,250,0.5)" }}>
-          {subs} <span style={{ fontSize: "0.5em", opacity: 0.6, fontWeight: 600 }}>subs</span>
-        </div>
-        <style>{`@keyframes subs-pop { from{opacity:0;transform:scale(0.8)} to{opacity:1;transform:scale(1)} }`}</style>
+      <div style={{ ...posStyle, animation: "subs-pop 0.35s ease-out" }}>
+        <div style={{
+          color: "#fff", fontWeight: 900, fontSize: sm ? 18 : 26,
+          fontVariantNumeric: "tabular-nums", letterSpacing: "-0.025em", lineHeight: 1,
+          textShadow: "0 2px 14px rgba(0,0,0,0.95), 1px 1px 0 rgba(0,0,0,0.9)",
+        }}>{subs}</div>
+        <div style={{
+          color: "rgba(255,255,255,0.5)", fontSize: sm ? 8 : 10, fontWeight: 700,
+          textTransform: "uppercase", letterSpacing: "0.12em", marginTop: sm ? 2 : 3,
+          textShadow: "0 1px 6px rgba(0,0,0,0.9)",
+        }}>subscribers</div>
+        <style>{SUBS_KEYFRAMES}</style>
       </div>
     );
   }
 
-  return (
-    <div style={{ position: "fixed", ...posStyle, zIndex: 20, animation: "subs-pop 0.4s cubic-bezier(0.34,1.56,0.64,1)" }}>
-      <div style={{
-        background: "rgba(5,5,20,0.9)", backdropFilter: "blur(20px)",
-        border: "1px solid rgba(167,139,250,0.3)", borderRadius: isMobile ? 10 : 14,
-        padding: isMobile ? "8px 14px" : "12px 20px", textAlign: "center",
-        boxShadow: "0 8px 32px rgba(167,139,250,0.15)",
-        minWidth: isMobile ? 90 : 120,
-      }}>
+  /* ── HUD: compact strip with red left bar ── */
+  if (subsStyle === "HUD") {
+    return (
+      <div style={{ ...posStyle, display: "flex", alignItems: "stretch", animation: "subs-slide 0.3s ease-out" }}>
+        <div style={{ width: sm ? 3 : 4, background: "#cc0001", borderRadius: "2px 0 0 2px", flexShrink: 0 }} />
         <div style={{
-          color: "#a78bfa", fontSize: isMobile ? 22 : 32, fontWeight: 900,
-          fontVariantNumeric: "tabular-nums", letterSpacing: "-0.02em",
-          lineHeight: 1, animation: "subs-count-pulse 2s ease-in-out infinite",
+          background: "rgba(8,8,10,0.93)", backdropFilter: "blur(10px)",
+          padding: sm ? "5px 10px" : "7px 14px",
+          display: "flex", alignItems: "center", gap: sm ? 6 : 8,
+          borderRadius: "0 4px 4px 0",
         }}>
-          {subs}
+          <div style={{
+            color: "#fff", fontWeight: 900, fontSize: sm ? 13 : 17,
+            fontVariantNumeric: "tabular-nums", letterSpacing: "-0.01em",
+          }}>{subs}</div>
+          <div style={{
+            color: "rgba(255,255,255,0.38)", fontSize: sm ? 8 : 9, fontWeight: 700,
+            textTransform: "uppercase", letterSpacing: "0.1em",
+          }}>SUBS</div>
         </div>
-        <div style={{ color: "rgba(255,255,255,0.4)", fontSize: isMobile ? 9 : 10, textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 700, marginTop: 4 }}>
-          subscribers
+        <style>{SUBS_KEYFRAMES}</style>
+      </div>
+    );
+  }
+
+  /* ── Goal: progress bar toward milestone ── */
+  if (subsStyle === "Goal") {
+    return (
+      <div style={{
+        ...posStyle, animation: "subs-pop 0.35s ease-out",
+        background: "rgba(8,8,10,0.95)", backdropFilter: "blur(14px)",
+        borderRadius: sm ? 8 : 10, overflow: "hidden",
+        minWidth: sm ? 148 : 190, border: "1px solid rgba(255,255,255,0.06)",
+        boxShadow: "0 4px 20px rgba(0,0,0,0.6)",
+      }}>
+        <div style={{ height: 3, background: "#cc0001", width: "100%" }} />
+        <div style={{ padding: sm ? "8px 12px 10px" : "10px 16px 12px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: sm ? 5 : 7 }}>
+            <div style={{
+              color: "#fff", fontWeight: 900, fontSize: sm ? 20 : 26,
+              fontVariantNumeric: "tabular-nums", letterSpacing: "-0.025em", lineHeight: 1,
+            }}>{subs}</div>
+            <div style={{ color: "#cc0001", fontWeight: 800, fontSize: sm ? 9 : 10, letterSpacing: "0.08em" }}>LIVE</div>
+          </div>
+          <div style={{
+            height: sm ? 4 : 5, background: "rgba(255,255,255,0.1)",
+            borderRadius: 3, overflow: "hidden", marginBottom: sm ? 5 : 6,
+          }}>
+            <div style={{
+              height: "100%", width: "73%",
+              background: "linear-gradient(90deg,#cc0001 0%,#ff3333 100%)",
+              borderRadius: 3,
+            }} />
+          </div>
+          <div style={{
+            color: "rgba(255,255,255,0.32)", fontSize: sm ? 8 : 9,
+            textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 700,
+          }}>subscribers</div>
+        </div>
+        <style>{SUBS_KEYFRAMES}</style>
+      </div>
+    );
+  }
+
+  /* ── Card: YouTube-style channel badge ── */
+  if (subsStyle === "Card") {
+    const iconSize = sm ? 38 : 50;
+    const triW = Math.round(iconSize * 0.36);
+    const triH = Math.round(iconSize * 0.42);
+    return (
+      <div style={{
+        ...posStyle, animation: "subs-scale 0.4s cubic-bezier(0.34,1.56,0.64,1)",
+        background: "rgba(8,8,10,0.95)", backdropFilter: "blur(20px)",
+        borderRadius: sm ? 10 : 14, overflow: "hidden",
+        border: "1px solid rgba(255,255,255,0.07)",
+        boxShadow: "0 4px 24px rgba(0,0,0,0.65), 0 0 0 1px rgba(204,0,1,0.12)",
+      }}>
+        <div style={{ height: 2, background: "#cc0001" }} />
+        <div style={{ display: "flex", alignItems: "center", gap: sm ? 10 : 14, padding: sm ? "10px 14px" : "13px 18px" }}>
+          <div style={{
+            width: iconSize, height: iconSize, borderRadius: "50%", background: "#cc0001",
+            display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
+            boxShadow: "0 2px 10px rgba(204,0,1,0.45)",
+          }}>
+            <div style={{
+              width: 0, height: 0,
+              borderTop: `${triH / 2}px solid transparent`,
+              borderBottom: `${triH / 2}px solid transparent`,
+              borderLeft: `${triW}px solid #fff`,
+              marginLeft: Math.round(iconSize * 0.07),
+            }} />
+          </div>
+          <div>
+            <div style={{
+              color: "rgba(255,255,255,0.4)", fontSize: sm ? 9 : 10, fontWeight: 700,
+              textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: sm ? 2 : 3,
+            }}>subscribers</div>
+            <div style={{
+              color: "#fff", fontWeight: 900, fontSize: sm ? 22 : 30,
+              fontVariantNumeric: "tabular-nums", letterSpacing: "-0.025em", lineHeight: 1,
+            }}>{subs}</div>
+          </div>
+        </div>
+        <style>{SUBS_KEYFRAMES}</style>
+      </div>
+    );
+  }
+
+  /* ── Animated: pulsing YouTube Live badge (default) ── */
+  return (
+    <div style={{
+      ...posStyle, animation: "subs-scale 0.4s cubic-bezier(0.34,1.56,0.64,1), subs-border 2.8s ease-in-out 0.5s infinite",
+      background: "rgba(8,8,10,0.95)", backdropFilter: "blur(20px)",
+      borderRadius: sm ? 10 : 14, overflow: "hidden",
+      border: "1px solid rgba(204,0,1,0.28)",
+      minWidth: sm ? 104 : 136, textAlign: "center",
+    }}>
+      <div style={{ height: 3, background: "#cc0001", width: "100%" }} />
+      <div style={{ padding: sm ? "10px 16px 12px" : "14px 22px 16px" }}>
+        <div style={{
+          color: "#fff", fontWeight: 900, fontSize: sm ? 26 : 36,
+          fontVariantNumeric: "tabular-nums", letterSpacing: "-0.03em", lineHeight: 1,
+        }}>{subs}</div>
+        <div style={{
+          color: "rgba(255,255,255,0.38)", fontSize: sm ? 9 : 10, fontWeight: 700,
+          textTransform: "uppercase", letterSpacing: "0.1em", marginTop: sm ? 5 : 7,
+        }}>subscribers</div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 5, marginTop: sm ? 6 : 8 }}>
+          <div style={{
+            width: sm ? 6 : 7, height: sm ? 6 : 7, borderRadius: "50%",
+            background: "#cc0001", animation: "subs-pulse 1.3s ease-in-out infinite",
+          }} />
+          <div style={{ color: "#cc0001", fontSize: sm ? 8 : 9, fontWeight: 800, letterSpacing: "0.12em" }}>LIVE</div>
         </div>
       </div>
-      <style>{`
-        @keyframes subs-pop { from{opacity:0;transform:scale(0.8)} to{opacity:1;transform:scale(1)} }
-        @keyframes subs-count-pulse { 0%,100%{text-shadow:0 0 16px rgba(167,139,250,0.4)} 50%{text-shadow:0 0 28px rgba(167,139,250,0.8)} }
-      `}</style>
+      <style>{SUBS_KEYFRAMES}</style>
     </div>
   );
 }

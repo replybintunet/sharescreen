@@ -1072,13 +1072,24 @@ export function ControlRoom({ streams, streamStats, streamChat }: ControlRoomPro
           {activeTab === "subs" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {!hasSubs && (
-                <div style={{ padding: "10px 14px", borderRadius: 8, background: "rgba(129,140,248,0.07)", border: "1px solid rgba(129,140,248,0.2)", fontSize: 11, color: "rgba(255,255,255,0.5)", lineHeight: 1.5 }}>
-                  No subscriber count yet. Enable YouTube channel stats in your stream settings to see live subs.
+                <div style={{ padding: "10px 14px", borderRadius: 8, background: "rgba(204,0,1,0.06)", border: "1px solid rgba(204,0,1,0.18)", fontSize: 11, color: "rgba(255,255,255,0.5)", lineHeight: 1.5 }}>
+                  No subscriber count yet. Add a YouTube source stream to pull live sub counts automatically.
                 </div>
               )}
+
+              {/* Style picker — 5 YouTube Live display styles */}
               <div>
-                <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", marginBottom: 8, textTransform: "uppercase", letterSpacing: "0.07em" }}>Style</div>
-                <StylePills styles={SUB_STYLES} current={bs.subsStyle} accent="#818cf8" onSelect={(s) => localUpdate({ subsStyle: s })} />
+                <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", marginBottom: 8, textTransform: "uppercase", letterSpacing: "0.07em" }}>Display Style</div>
+                <StylePills styles={SUB_STYLES} current={bs.subsStyle} accent="#cc0001" onSelect={(s) => localUpdate({ subsStyle: s })} />
+              </div>
+
+              {/* Style preview description */}
+              <div style={{ padding: "8px 12px", borderRadius: 7, background: "rgba(255,255,255,0.04)", fontSize: 11, color: "rgba(255,255,255,0.42)", lineHeight: 1.5 }}>
+                {bs.subsStyle === "HUD"      && "Compact dark strip with red accent — minimal screen space, always visible."}
+                {bs.subsStyle === "Minimal"  && "Floating white count with drop shadow — no background, blends with any scene."}
+                {bs.subsStyle === "Animated" && "Dark card with pulsing red top bar and live dot — eye-catching but not distracting."}
+                {bs.subsStyle === "Card"     && "YouTube-style badge with play-button icon — professional channel look."}
+                {bs.subsStyle === "Goal"     && "Red progress bar toward your subscriber milestone — great for sub drives."}
               </div>
 
               {bs.subsStyle === "Goal" && (
@@ -1095,15 +1106,15 @@ export function ControlRoom({ streams, streamStats, streamChat }: ControlRoomPro
               <PositionSliders
                 pos={getPos("subsPosition")}
                 label={`Position — ${editMode}`}
-                accent="#818cf8"
+                accent="#cc0001"
                 onChange={setPos("subsPosition")}
               />
-              <SizeSlider value={bs.subsScale} onChange={(v) => localUpdate({ subsScale: v })} accent="#818cf8" />
+              <SizeSlider value={bs.subsScale} onChange={(v) => localUpdate({ subsScale: v })} accent="#cc0001" />
 
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                 <ToggleButton
                   active={bs.subsOverlayActive}
-                  accent="#818cf8"
+                  accent="#cc0001"
                   countdownSecs={countdowns["subs"]}
                   onCancel={() => cancelGoLive("subs")}
                   onActivate={() => goLive("subs", {
@@ -1116,11 +1127,11 @@ export function ControlRoom({ streams, streamStats, streamChat }: ControlRoomPro
                   })}
                   onDeactivate={() => stopOverlay({ subsOverlayActive: false })}
                 />
-                <LiveBadge label={`${bs.subsStyle} sub counter`} active={bs.subsOverlayActive} accent="#818cf8" />
+                <LiveBadge label={`${bs.subsStyle} sub counter`} active={bs.subsOverlayActive} accent="#cc0001" />
               </div>
 
-              <div style={{ padding: "9px 14px", borderRadius: 8, background: "rgba(129,140,248,0.06)", border: "1px solid rgba(129,140,248,0.15)", fontSize: 11, color: "rgba(255,255,255,0.4)", lineHeight: 1.5 }}>
-                Style changes are staged — tap <strong style={{ color: "#818cf8" }}>Go Live</strong> to apply them with a 3-second delay.
+              <div style={{ padding: "9px 14px", borderRadius: 8, background: "rgba(204,0,1,0.05)", border: "1px solid rgba(204,0,1,0.12)", fontSize: 11, color: "rgba(255,255,255,0.4)", lineHeight: 1.5 }}>
+                Style changes are staged — tap <strong style={{ color: "#cc0001" }}>Go Live</strong> to apply them with a 3-second countdown.
               </div>
             </div>
           )}
