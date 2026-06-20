@@ -709,8 +709,10 @@ export async function registerBintunetRoutes(
   });
 
   // ── Music URL resolve + proxy ─────────────────────────────────────────────
-  // In-memory store: token → { cdnUrl, contentType }
-  const musicProxyTokens = new Map<string, { cdnUrl: string; contentType: string }>();
+  // Store the original source URL (not the CDN URL) — the CDN URL is session-
+  // tied and returns 403 when fetched outside yt-dlp's own session. Instead,
+  // re-invoke yt-dlp at proxy time and pipe its stdout straight to the client.
+  const musicProxyTokens = new Map<string, { originalUrl: string; title: string }>();
 
   app.post("/api/music/resolve", requireAuth, async (req: Request, res: Response): Promise<void> => {
     const { url } = req.body as { url?: string };
@@ -720,10 +722,10 @@ export async function registerBintunetRoutes(
     const { getCookiesArgs } = await import("./youtube-source");
     const cookieArgs = getCookiesArgs();
 
+    // Only fetch the title — no CDN URL needed at resolve time
     const args = [
-      "--get-url", "--get-title",
+      "--get-title",
       "--no-playlist",
-      "--format", "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio[ext=mp4]/bestaudio/best[ext=m4a]/best",
       "--no-check-certificate",
       "--socket-timeout", "20",
       "--extractor-args", "youtube:player_client=ios,mweb,android;formats=missing_pot",
@@ -743,80 +745,99 @@ export async function registerBintunetRoutes(
       else { res.status(500).json({ error: err.message }); }
     });
 
-    proc.on("close", async (code: number | null) => {
+    proc.on("close", (code: number | null) => {
       if (code !== 0) {
-        const msg = stderr.includes("Sign in") ? "YouTube requires sign-in to access this video. Upload a cookies.txt file in the Cookies tab." :
+        const msg = stderr.includes("Sign in") ? "YouTube requires sign-in. Upload a cookies.txt file in the Cookies tab." :
                     stderr.includes("not a bot") ? "YouTube bot-detection triggered. Try uploading a cookies.txt file." :
-                    `yt-dlp exited with code ${code}: ${stderr.slice(0, 200)}`;
+                    `yt-dlp exited with code ${code}: ${stderr.slice(0, 300)}`;
         res.status(500).json({ error: msg });
         return;
       }
 
-      const lines = stdout.trim().split("\n").map((l) => l.trim()).filter(Boolean);
-      if (lines.length < 2) { res.status(500).json({ error: "yt-dlp returned unexpected output. Is this a valid video URL?" }); return; }
-
-      // Last line is the CDN URL, everything before is the title
-      const cdnUrl = lines[lines.length - 1];
-      const title = lines.slice(0, lines.length - 1).join(" ").trim();
-
-      // Sniff content-type from CDN URL
-      let contentType = "audio/mpeg";
-      if (cdnUrl.includes("mime=audio%2Fmp4") || cdnUrl.includes("mime=audio/mp4")) contentType = "audio/mp4";
-      else if (cdnUrl.includes("mime=audio%2Fwebm") || cdnUrl.includes("mime=audio/webm")) contentType = "audio/webm";
-
+      const title = stdout.trim() || "Unknown Track";
       const token = crypto.randomUUID();
-      musicProxyTokens.set(token, { cdnUrl, contentType });
-      // Auto-expire after 4 hours
-      setTimeout(() => musicProxyTokens.delete(token), 4 * 60 * 60 * 1000);
+      musicProxyTokens.set(token, { originalUrl: url.trim(), title });
+      // Auto-expire after 24 hours (token points to original URL, always fresh)
+      setTimeout(() => musicProxyTokens.delete(token), 24 * 60 * 60 * 1000);
 
       res.json({ proxyUrl: `/api/music/proxy/${token}`, title });
     });
   });
 
-  app.get("/api/music/proxy/:token", requireAuth, async (req: Request, res: Response): Promise<void> => {
+  // Stream audio by piping yt-dlp stdout directly — avoids the 403 that occurs
+  // when Node fetch() tries to use a session-tied CDN URL from a different session.
+  app.get("/api/music/proxy/:token", requireAuth, (req: Request, res: Response): void => {
     const entry = musicProxyTokens.get(String(req.params.token));
-    if (!entry) { res.status(404).json({ error: "Stream link expired or not found. Re-add the track." }); return; }
-
-    try {
-      const rangeHeader = req.headers.range;
-      const fetchHeaders: Record<string, string> = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-        "Accept": "audio/*,video/*,*/*;q=0.9",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Accept-Encoding": "identity",
-        "Referer": "https://www.youtube.com/",
-        "Origin": "https://www.youtube.com",
-        "Sec-Fetch-Dest": "audio",
-        "Sec-Fetch-Mode": "no-cors",
-        "Sec-Fetch-Site": "cross-site",
-      };
-      if (rangeHeader) fetchHeaders["Range"] = rangeHeader;
-
-      const upstream = await fetch(entry.cdnUrl, { headers: fetchHeaders, redirect: "follow" });
-      res.status(upstream.status);
-      res.setHeader("Content-Type", upstream.headers.get("content-type") || entry.contentType);
-      res.setHeader("Accept-Ranges", "bytes");
-      res.setHeader("Access-Control-Allow-Origin", "*");
-      res.setHeader("Cache-Control", "no-store");
-      const cl = upstream.headers.get("content-length");
-      if (cl) res.setHeader("Content-Length", cl);
-      const cr = upstream.headers.get("content-range");
-      if (cr) res.setHeader("Content-Range", cr);
-
-      if (!upstream.body) { res.end(); return; }
-      const reader = (upstream.body as any).getReader();
-      const pump = async () => {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!res.writableEnded) res.write(value);
-        }
-        if (!res.writableEnded) res.end();
-      };
-      pump().catch(() => { if (!res.writableEnded) res.end(); });
-    } catch (e: any) {
-      if (!res.headersSent) res.status(502).json({ error: `Proxy error: ${e?.message}` });
+    if (!entry) {
+      res.status(404).json({ error: "Track not found or session expired. Re-add the track." });
+      return;
     }
+
+    import("child_process").then(({ spawn }) => {
+      import("./youtube-source").then(({ getCookiesArgs }) => {
+        const cookieArgs = getCookiesArgs();
+        const args = [
+          "--no-playlist",
+          "--format", "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+          "--no-check-certificate",
+          "--socket-timeout", "30",
+          "--extractor-args", "youtube:player_client=ios,mweb,android;formats=missing_pot",
+          "--output", "-",          // pipe audio bytes to stdout
+          "--quiet",                // silence progress to stderr
+          ...cookieArgs,
+          entry.originalUrl,
+        ];
+
+        const ytdlp = spawn("yt-dlp", args);
+
+        // Detect format from first chunk to set Content-Type
+        let headersSent = false;
+        const setHeaders = (chunk: Buffer) => {
+          if (headersSent) return;
+          headersSent = true;
+          // Sniff magic bytes: ftyp M4A = 0x66747970, WebM = 0x1a45dfa3
+          let ct = "audio/mp4";
+          if (chunk.length >= 4 && chunk[0] === 0x1a && chunk[1] === 0x45) ct = "audio/webm";
+          res.setHeader("Content-Type", ct);
+          res.setHeader("Accept-Ranges", "none");
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          res.setHeader("Cache-Control", "no-store");
+          res.setHeader("Transfer-Encoding", "chunked");
+        };
+
+        ytdlp.stdout.on("data", (chunk: Buffer) => {
+          setHeaders(chunk);
+          if (!res.writableEnded) res.write(chunk);
+        });
+
+        ytdlp.stderr.on("data", (d: Buffer) => {
+          const line = d.toString();
+          // Only log actual errors, not progress
+          if (line.includes("ERROR") || line.includes("error")) {
+            console.error("[music-proxy] yt-dlp:", line.trim());
+          }
+        });
+
+        ytdlp.on("close", (code) => {
+          if (!headersSent && !res.headersSent) {
+            res.status(502).json({ error: code !== 0 ? "yt-dlp failed to stream audio. Check server logs." : "Empty audio stream." });
+          } else if (!res.writableEnded) {
+            res.end();
+          }
+        });
+
+        ytdlp.on("error", (err: NodeJS.ErrnoException) => {
+          if (!res.headersSent) {
+            res.status(500).json({ error: err.code === "ENOENT" ? "yt-dlp is not installed." : err.message });
+          }
+        });
+
+        // Kill yt-dlp when client disconnects (e.g. user pauses or closes tab)
+        req.on("close", () => {
+          if (!ytdlp.killed) ytdlp.kill("SIGTERM");
+        });
+      });
+    });
   });
 
   // ── Break video upload ────────────────────────────────────────────────────
