@@ -12,7 +12,7 @@ import {
   Play, Square, RotateCcw, Trash2, ChevronDown, ChevronUp,
   Volume2, VolumeX, Monitor, Smartphone, Settings2, Terminal,
   Video, Camera, Radio, Info, Wifi, Usb, HelpCircle, Youtube,
-  Link2, Copy, Check, BarChart2, Loader2, Lock, Unlock, ShieldAlert,
+  Link2, Copy, Check, BarChart2, Loader2, Lock, Unlock, ShieldAlert, Tv,
 } from "lucide-react";
 import { SiTiktok } from "react-icons/si";
 import type { StreamConfig } from "@/types/schema";
@@ -43,6 +43,7 @@ interface StreamCardProps {
   onDelete: (id: string) => void;
   onUpdate: (id: string, data: Partial<StreamConfig>) => void;
   onToggleMute: (id: string) => void;
+  onOpenMonitor?: (url: string, label: string) => void;
   index: number;
   isStarting?: boolean;
 }
@@ -262,7 +263,7 @@ function canStart(stream: StreamConfig): boolean {
 
 export function StreamCard({
   stream, logs, stats, procStats, chatMessages,
-  onStart, onStop, onRestart, onDelete, onUpdate, onToggleMute, index,
+  onStart, onStop, onRestart, onDelete, onUpdate, onToggleMute, onOpenMonitor, index,
   isStarting = false,
 }: StreamCardProps) {
   const [settingsOpen, setSettingsOpen] = useState(true);
@@ -691,6 +692,23 @@ export function StreamCard({
 
           {sourceType === "tiktok" && (
             <LivePreview streamId={stream.id} tiktokUsername={stream.tiktokUsername} ratio={stream.ratio} />
+          )}
+
+          {sourceType === "youtube" && stream.youtubeSourceUrl && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-full justify-between text-muted-foreground"
+              onClick={() => onOpenMonitor?.(stream.youtubeSourceUrl, `Stream ${index + 1}`)}
+              data-testid={`button-youtube-monitor-${stream.id}`}
+            >
+              <span className="flex items-center gap-2">
+                <Tv className="w-4 h-4" />
+                YouTube Monitor
+                <span className="w-2 h-2 rounded-full inline-block bg-red-500" />
+              </span>
+              <Youtube className="w-4 h-4 text-red-500" />
+            </Button>
           )}
 
           <Collapsible open={logsOpen} onOpenChange={setLogsOpen}>

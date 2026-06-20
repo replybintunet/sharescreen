@@ -10,6 +10,7 @@ import { StreamCard } from "@/components/stream-card";
 import { ControlRoom } from "@/components/control-room/control-room";
 import { Plus, Radio, LogOut, Wifi, WifiOff, Link, Copy, RefreshCw, X, Tv2 } from "lucide-react";
 import type { StreamConfig } from "@/types/schema";
+import { YoutubePanel } from "@/components/youtube-panel";
 
 interface ChatMessage {
   id: string;
@@ -145,6 +146,7 @@ export default function Dashboard() {
   const [streamProcStats, setStreamProcStats] = useState<Record<string, { cpu: number; mem: number; frames?: number; uptime?: number }>>({});
   const [showInvite, setShowInvite] = useState(false);
   const [startingStreams, setStartingStreams] = useState<Set<string>>(new Set());
+  const [ytMonitor, setYtMonitor] = useState<{ url: string; label: string } | null>(null);
   const seenChatIds = useState<Record<string, Set<string>>>(() => ({}))[0];
 
   const fetchStreams = useCallback(async () => {
@@ -343,6 +345,13 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-background">
       {showInvite && <InviteModal onClose={() => setShowInvite(false)} />}
+      {ytMonitor && (
+        <YoutubePanel
+          url={ytMonitor.url}
+          label={ytMonitor.label}
+          onClose={() => setYtMonitor(null)}
+        />
+      )}
 
       <header className="sticky top-0 z-40 border-b bg-card/90 backdrop-blur-md">
         <div className="max-w-5xl mx-auto px-4 py-2 flex items-center justify-between gap-2">
@@ -468,6 +477,7 @@ export default function Dashboard() {
                 onDelete={deleteStream}
                 onUpdate={updateStream}
                 onToggleMute={toggleMute}
+                onOpenMonitor={(url, label) => setYtMonitor({ url, label })}
                 isStarting={startingStreams.has(stream.id)}
                 index={i}
               />
