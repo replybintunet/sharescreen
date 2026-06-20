@@ -764,7 +764,10 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
     setScreenError(null);
     setScreenConnecting(true);
     try {
-      const stream = await (navigator.mediaDevices as any).getDisplayMedia({ video: true, audio: false });
+      if (typeof navigator.mediaDevices?.getDisplayMedia !== "function") {
+        throw Object.assign(new Error("Screen capture is not available here. Open the app in a new browser tab (not inside an iframe or preview pane) and try again."), { name: "NotSupportedError" });
+      }
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       screenStreamRef.current = stream;
 
       // Build a canvas to grab JPEG frames
@@ -820,7 +823,11 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
       stream.getVideoTracks()[0].onended = () => stopScreenShare();
 
     } catch (e: any) {
-      setScreenError(e?.name === "NotAllowedError" ? "Screen share permission denied." : `Error: ${e?.message ?? e}`);
+      const msg =
+        e?.name === "NotAllowedError" ? "Screen share permission denied." :
+        e?.name === "NotSupportedError" ? e.message :
+        `Error: ${e?.message ?? e}`;
+      setScreenError(msg);
       setScreenConnecting(false);
     }
   }, []);
@@ -2167,6 +2174,14 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
           {/* ── Screen Share tab ─────────────────────────────────────── */}
           {activeTab === "screen" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+
+              {/* Browser requirement notice */}
+              {typeof navigator.mediaDevices?.getDisplayMedia !== "function" && (
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "10px 12px", borderRadius: 8, background: "rgba(251,191,36,0.07)", border: "1px solid rgba(251,191,36,0.25)", fontSize: 11, color: "#fde68a", lineHeight: 1.6 }}>
+                  <span style={{ fontSize: 14, flexShrink: 0 }}>⚠️</span>
+                  <span>Screen capture requires a real browser tab. <strong>Open this app in a new tab</strong> (not inside an iframe or the Replit preview pane) and try again.</span>
+                </div>
+              )}
 
               {/* Capture button */}
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
