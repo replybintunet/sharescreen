@@ -479,8 +479,8 @@ function BreakPanel({
         </div>
       </div>
 
-      {/* XY pan — only relevant in fullscreen mode where the video is cropped */}
-      {bs.breakVideoMode === "fullscreen" && bs.breakVideoUrl && (
+      {/* XY pan — position the break video within the output frame */}
+      {bs.breakVideoUrl && (
         <div>
           <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", marginBottom: 8, textTransform: "uppercase", letterSpacing: "0.07em" }}>Video Position (Pan)</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>

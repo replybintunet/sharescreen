@@ -5,6 +5,14 @@ import path from "path";
 /** In-process cache: YouTube URL → downloaded temp file path */
 const ytDownloadCache = new Map<string, string>();
 
+/** Delete all cached yt-dlp downloads and clear the cache map. */
+export function clearYtDownloadCache(): void {
+  for (const [, filePath] of ytDownloadCache.entries()) {
+    try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
+  }
+  ytDownloadCache.clear();
+}
+
 /**
  * Downloads a YouTube (or any yt-dlp-supported) video to a local temp mp4.
  * Uses --merge-output-format mp4 so video+audio are always combined.

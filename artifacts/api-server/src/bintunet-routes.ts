@@ -178,6 +178,12 @@ let broadcastState: BroadcastState = {
 
 const uploadDir = path.join(process.cwd(), "uploads");
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+// Purge any leftover break-video files from previous sessions on startup
+try {
+  fs.readdirSync(uploadDir).forEach((f) => {
+    if (f !== ".gitkeep") { try { fs.unlinkSync(path.join(uploadDir, f)); } catch {} }
+  });
+} catch {}
 
 const multerStorage = multer.diskStorage({
   destination: uploadDir,
