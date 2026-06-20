@@ -211,7 +211,7 @@ declare module "express-session" {
   }
 }
 
-const PASSWORD = "bintunet";
+const PASSWORD = process.env.BINTUNET_PASSWORD || "bintunet";
 
 let inviteToken: string = crypto.randomBytes(6).toString("hex");
 
