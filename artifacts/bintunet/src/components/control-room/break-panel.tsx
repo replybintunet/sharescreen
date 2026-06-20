@@ -7,6 +7,8 @@ function getYouTubeVideoId(url: string): string | null {
     if (u.hostname === "youtu.be") return u.pathname.slice(1).split(/[?&]/)[0];
     if (u.hostname.includes("youtube.com")) {
       if (u.pathname.startsWith("/embed/")) return u.pathname.split("/embed/")[1].split(/[?&]/)[0];
+      if (u.pathname.startsWith("/live/")) return u.pathname.split("/live/")[1].split(/[?&]/)[0];
+      if (u.pathname.startsWith("/shorts/")) return u.pathname.split("/shorts/")[1].split(/[?&]/)[0];
       return u.searchParams.get("v");
     }
   } catch {}

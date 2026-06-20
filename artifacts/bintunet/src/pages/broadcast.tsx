@@ -736,6 +736,8 @@ function getYouTubeVideoId(url: string): string | null {
     if (u.hostname === "youtu.be") return u.pathname.slice(1).split(/[?&]/)[0];
     if (u.hostname.includes("youtube.com")) {
       if (u.pathname.startsWith("/embed/")) return u.pathname.split("/embed/")[1].split(/[?&]/)[0];
+      if (u.pathname.startsWith("/live/")) return u.pathname.split("/live/")[1].split(/[?&]/)[0];
+      if (u.pathname.startsWith("/shorts/")) return u.pathname.split("/shorts/")[1].split(/[?&]/)[0];
       return u.searchParams.get("v");
     }
   } catch {}
@@ -1281,6 +1283,18 @@ export default function BroadcastPage() {
       fontFamily: "'Inter', 'Helvetica Neue', Arial, sans-serif",
       overflow: "hidden",
     }}>
+      {/* BG gradient — fills the frame when activated from the BG tab */}
+      {state?.bgGradientActive && !state.breakActive && (
+        <div style={{
+          position: "fixed", inset: 0,
+          background: `linear-gradient(135deg, ${state.bgGradient1}, ${state.bgGradient2})`,
+          opacity: state.bgGradientOpacity ?? 1,
+          transition: "opacity 0.4s ease",
+          zIndex: 0,
+          pointerEvents: "none",
+        }} />
+      )}
+
       {/* Show idle screen only when no overlays are active and no chat yet */}
       {!hasOverlay && chat.length === 0 && <StageIdle connected={connected} />}
       {/* Stats bar — position from broadcast state when active */}
