@@ -780,16 +780,24 @@ export async function registerBintunetRoutes(
     try {
       const rangeHeader = req.headers.range;
       const fetchHeaders: Record<string, string> = {
-        "User-Agent": "Mozilla/5.0 (compatible; BintuNet/1.0)",
-        "Accept": "*/*",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        "Accept": "audio/*,video/*,*/*;q=0.9",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Encoding": "identity",
+        "Referer": "https://www.youtube.com/",
+        "Origin": "https://www.youtube.com",
+        "Sec-Fetch-Dest": "audio",
+        "Sec-Fetch-Mode": "no-cors",
+        "Sec-Fetch-Site": "cross-site",
       };
       if (rangeHeader) fetchHeaders["Range"] = rangeHeader;
 
-      const upstream = await fetch(entry.cdnUrl, { headers: fetchHeaders });
+      const upstream = await fetch(entry.cdnUrl, { headers: fetchHeaders, redirect: "follow" });
       res.status(upstream.status);
       res.setHeader("Content-Type", upstream.headers.get("content-type") || entry.contentType);
       res.setHeader("Accept-Ranges", "bytes");
       res.setHeader("Access-Control-Allow-Origin", "*");
+      res.setHeader("Cache-Control", "no-store");
       const cl = upstream.headers.get("content-length");
       if (cl) res.setHeader("Content-Length", cl);
       const cr = upstream.headers.get("content-range");

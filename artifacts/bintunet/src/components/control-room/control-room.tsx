@@ -892,6 +892,17 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
       const el = new Audio();
       el.crossOrigin = "anonymous";
       el.preload = "metadata";
+      el.onerror = () => {
+        const code = el.error?.code;
+        const msg =
+          code === 1 ? "Playback aborted." :
+          code === 2 ? "Network error — track link may have expired. Try re-adding the track." :
+          code === 3 ? "Audio format not supported by your browser. Try a different track." :
+          code === 4 ? "Track could not be loaded — the link may have expired. Re-add the track to refresh it." :
+          "Unknown playback error.";
+        setMusicError(msg);
+        setMusicPlaying(false);
+      };
       el.onended = () => {
         setMusicPlaying(false);
         // Auto-advance to next track
@@ -2223,8 +2234,20 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
           {activeTab === "screen" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
 
-              {/* Blocked-in-iframe notice */}
-              {typeof navigator.mediaDevices?.getDisplayMedia !== "function" ? (
+              {/* Mobile / iframe / no-API guards */}
+              {/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "14px 16px", borderRadius: 12, background: "rgba(251,191,36,0.07)", border: "1px solid rgba(251,191,36,0.3)" }}>
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+                    <span style={{ fontSize: 20, flexShrink: 0 }}>📵</span>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: "#fde68a", marginBottom: 4 }}>Not supported on mobile</div>
+                      <div style={{ fontSize: 12, color: "rgba(253,230,138,0.7)", lineHeight: 1.6 }}>
+                        Screen capture requires a desktop browser (Chrome, Firefox, or Edge on Windows/Mac/Linux). Mobile browsers do not support this feature.
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : typeof navigator.mediaDevices?.getDisplayMedia !== "function" ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "14px 16px", borderRadius: 12, background: "rgba(251,191,36,0.07)", border: "1px solid rgba(251,191,36,0.3)" }}>
                   <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
                     <span style={{ fontSize: 20, flexShrink: 0 }}>⚠️</span>
