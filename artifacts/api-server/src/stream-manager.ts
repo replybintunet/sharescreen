@@ -581,11 +581,13 @@ function buildFFmpegArgs(
   // with transparent (alpha=0) pixels.  This makes the letterbox bars fully
   // transparent so the gradient layer behind shows through them while the
   // video pixels remain opaque — gradient visible in bars, not on the video.
+  // yuva420p keeps the video in YUV colour space (avoids the swscaler
+  // "deprecated pixel format / range" warning that rgba triggers on YUV sources).
   const videoSrcFilter = [
     `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=decrease`,
     `pad=${scaleW}:${scaleH}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
     `setsar=1`,
-    `format=rgba[_src]`,
+    `format=yuva420p[_src]`,
   ].join(",");
 
   const filterGraph = [
