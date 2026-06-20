@@ -844,7 +844,8 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
       setScreenError(msg);
       setScreenConnecting(false);
     }
-  }, [update]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const stopScreenShare = useCallback(() => {
     if (screenTimerRef.current) clearInterval(screenTimerRef.current);
@@ -855,9 +856,10 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
     setScreenActive(false);
     setScreenConnecting(false);
     setScreenPreviewUrl(null);
-    // Auto-disable burn-in
+    // Auto-disable burn-in (update is stable — empty deps, safe to omit from array)
     update({ screenShareActive: false });
-  }, [update]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ── Music player ─────────────────────────────────────────────────────────
   interface MusicTrack { id: string; title: string; url: string; isFile?: boolean; }
