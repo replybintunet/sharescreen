@@ -577,18 +577,21 @@ function buildFFmpegArgs(
     ].join(";");
   }
 
-  // Letterbox the source — scale to fit within the output frame, padding the
-  // remaining space with TRANSPARENT pixels so the gradient behind shows through.
+  // Scale video to fit within the output frame (no padding).
+  // The overlay filter centres it over the gradient — areas around the video
+  // show the gradient naturally without any alpha/transparency needed.
   // Break video is handled via breakVideoOverrides — it replaces input 0 on a fast restart.
-  const videoSrcFilter = `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=decrease,format=yuva420p,pad=${scaleW}:${scaleH}:(ow-iw)/2:(oh-ih)/2:color=black@0.0,setsar=1[_src]`;
+  const videoSrcFilter = `[0:v]scale=${scaleW}:${scaleH}:force_original_aspect_ratio=decrease,setsar=1[_src]`;
 
   const filterGraph = [
     videoSrcFilter,
-    // Gradient pipe: blobs sit BEHIND the video — never tints the video content.
+    // Gradient pipe — fully opaque, sits behind the video.
     `[3:v]format=rgba,scale=${scaleW}:${scaleH}[_bg]`,
-    // Stack: black base → gradient → video on top.
+    // Stack: black base → gradient.
     `[1:v][_bg]overlay=0:0:format=auto[_base]`,
-    `[_base][_src]overlay=0:0:format=auto:eof_action=pass[_composed]`,
+    // Centre video over gradient — no alpha tricks; the gradient shows naturally
+    // in the letterbox bars (top/bottom or left/right) not covered by the video.
+    `[_base][_src]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2:eof_action=pass[_composed]`,
     `[4:v]scale=${scaleW}:${scaleH}[_ui]`,
     `[_composed][_ui]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[_final]`,
     audioFilter,
