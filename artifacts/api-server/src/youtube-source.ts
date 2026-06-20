@@ -113,6 +113,40 @@ export function getCookiesConfigured(): boolean {
   return fs.existsSync(path.join(process.cwd(), "cookies.txt"));
 }
 
+/**
+ * Reads cookies.txt (Netscape format) and returns a Cookie header string
+ * suitable for FFmpeg's -headers option.
+ * e.g. "Cookie: SID=abc; HSID=xyz\r\n"
+ * Returns an empty string when no cookies file exists or it has no YouTube entries.
+ */
+export function getYouTubeFFmpegCookieHeader(): string {
+  const cookiesPath = path.join(process.cwd(), "cookies.txt");
+  if (!fs.existsSync(cookiesPath)) return "";
+
+  try {
+    const lines = fs.readFileSync(cookiesPath, "utf-8").split("\n");
+    const pairs: string[] = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const parts = trimmed.split("\t");
+      if (parts.length < 7) continue;
+      const domain = parts[0];
+      const name = parts[5];
+      const value = parts[6];
+      if (
+        name && value &&
+        (domain.includes("youtube.com") || domain.includes("google.com"))
+      ) {
+        pairs.push(`${name}=${value}`);
+      }
+    }
+    return pairs.length > 0 ? `Cookie: ${pairs.join("; ")}\r\n` : "";
+  } catch {
+    return "";
+  }
+}
+
 /** Friendly hint shown whenever YouTube blocks without cookies */
 const COOKIES_HINT =
   "YouTube is blocking the request. Upload cookies.txt in Settings → YouTube Cookies to fix this.";

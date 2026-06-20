@@ -2,7 +2,7 @@ import { ChildProcess, spawn, exec } from "child_process";
 import { storage } from "./storage";
 import { logger } from "./lib/logger";
 import { getTikTokStreamUrl } from "./tiktok-extractor";
-import { getYouTubeStreamUrl, getYouTubeVideoDirectUrl, downloadYouTubeVideoToTemp, clearYtDownloadCache } from "./youtube-source";
+import { getYouTubeStreamUrl, getYouTubeVideoDirectUrl, downloadYouTubeVideoToTemp, clearYtDownloadCache, getYouTubeFFmpegCookieHeader } from "./youtube-source";
 import type { WebSocket } from "ws";
 import type { StreamConfig } from "./schema";
 import { OverlayRenderer, defaultOverlayState, type OverlayState } from "./overlay-renderer";
@@ -437,18 +437,31 @@ function buildFFmpegArgs(
       }
     }
   } else if (sourceType === "youtube") {
+    // Build browser-like headers for YouTube CDN. Without these, CDN returns 429.
+    // If cookies.txt is uploaded, the Cookie header is appended — this removes
+    // 429 entirely for channels that require login or session context.
+    const cookieHeader = getYouTubeFFmpegCookieHeader();
+    const youtubeHeaders = [
+      "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n",
+      "Accept: */*\r\n",
+      "Accept-Language: en-US,en;q=0.9\r\n",
+      "Referer: https://www.youtube.com/\r\n",
+      "Origin: https://www.youtube.com\r\n",
+      cookieHeader,
+    ].join("");
+
     args.push(
       "-reconnect", "1",
       "-reconnect_streamed", "1",
       "-reconnect_on_network_error", "1",
       "-reconnect_at_eof", "1",
-      "-reconnect_delay_max", "5",
-      "-rw_timeout", "10000000",
+      "-reconnect_delay_max", "8",
+      "-rw_timeout", "15000000",
       "-thread_queue_size", "4096",
       // genpts: regenerate timestamps on reconnect so PTS discontinuities
       // don't stall the filter graph and cause a visible cut.
       "-fflags", "+genpts+discardcorrupt",
-      "-user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "-headers", youtubeHeaders,
       "-i", inputUrl,
     );
   } else {
@@ -1160,6 +1173,23 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
           // black for up to 15 s while FFmpeg retries the dead URL repeatedly).
           if (proc?.ffmpegProcess === ffmpegProc) {
             hardKillAndRestart(streamId, 300, true /* forceNewUrl */);
+          }
+          return;
+        }
+
+        if (trimmed.includes("HTTP error 429") || trimmed.includes("429 Too Many Requests")) {
+          // YouTube CDN is rate-limiting segment requests.
+          // Strategy: restart once with a fresh URL + 10 s backoff to let the
+          // rate-limit window expire. With cookies.txt the 429 should not recur.
+          const proc = activeStreams.get(streamId);
+          if (proc && !proc.urlExpired) {
+            proc.urlExpired = true; // debounce — only fire once per FFmpeg instance
+            urlCache.delete(streamId);
+            sendLog(streamId, `[youtube] Rate-limited (429) — backing off 10 s then fetching fresh URL...`);
+            sendLog(streamId, `[tip] Upload cookies.txt in Settings → YouTube Cookies to prevent 429s.`);
+            if (proc.ffmpegProcess === ffmpegProc) {
+              hardKillAndRestart(streamId, 10_000, true /* forceNewUrl */);
+            }
           }
           return;
         }
