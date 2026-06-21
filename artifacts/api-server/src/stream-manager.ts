@@ -454,10 +454,15 @@ function buildFFmpegArgs(
       }
     }
   } else if (sourceType === "youtube") {
-    // Streamlink pipes the YouTube live stream directly into FFmpeg stdin.
-    // FFmpeg never touches YouTube CDN — zero 429s, zero URL expiry issues.
-    // The streamlink process is launched after FFmpeg is spawned (see below).
+    // Streamlink pipes the YouTube live stream directly into FFmpeg stdin as MPEG-TS.
+    // -f mpegts: skip format probing — tells FFmpeg exactly what's coming so it starts
+    //   decoding immediately without wasting 5-30s on auto-detection from a live pipe.
+    // -analyzeduration 5000000 / -probesize 500000: enough to parse stream headers
+    //   from the first ~0.5MB of MPEG-TS without blocking for a full analysis window.
     args.push(
+      "-f", "mpegts",
+      "-analyzeduration", "5000000",
+      "-probesize", "500000",
       "-thread_queue_size", "4096",
       "-fflags", "+genpts+discardcorrupt",
       "-i", "pipe:0",
@@ -1142,8 +1147,19 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
       });
 
       ytSrc.on("exit", (code, signal) => {
-        if (signal !== "SIGKILL") {
-          sendLog(streamId, `[yt-src] Streamlink exited (code ${code}) — stall watchdog will reconnect`);
+        if (signal === "SIGKILL") return; // we killed it — normal stop/restart
+        if (!gotFrames) {
+          // Streamlink exited before FFmpeg produced a single frame.
+          // The stall watchdog does NOT exist yet (it's set up only after gotFrames),
+          // so there is nothing to reconnect automatically.  Trigger an immediate
+          // restart so we don't just hang until the 120s startup watchdog fires.
+          sendLog(streamId, `[yt-src] Streamlink exited before stream started (code ${code}) — restarting in 5s...`);
+          const proc = activeStreams.get(streamId);
+          if (proc?.ffmpegProcess === ffmpegProc) {
+            hardKillAndRestart(streamId, 5000, true /* forceNewUrl */);
+          }
+        } else {
+          sendLog(streamId, `[yt-src] Streamlink disconnected (code ${code}) — stall watchdog will reconnect`);
         }
       });
 
@@ -1430,11 +1446,18 @@ export async function startStream(streamId: string, reuseUrl = false, keepStatus
       handleProcessExit(streamId, code);
     });
 
-    // Startup watchdog: no frames within 90s for browser camera (needs time to connect), 60s otherwise.
+    // Startup watchdog: no frames within N seconds → restart.
     // Uses hardKillAndRestart (not stopStream) so auto-restart is honoured — stopStream would
     // set autoRestart=false before exiting, permanently silencing a stream that just had a
     // slow startup (e.g. TikTok URL resolution + FFmpeg init on a busy server).
-    const startupTimeout = inputUrl === "__browser__" ? 90000 : 60000;
+    //
+    // Timeouts by source type:
+    //   browser camera: 90s — guest WebSocket connection needs extra time to negotiate
+    //   youtube: 120s — streamlink fetches YouTube page, parses manifests, downloads first
+    //            HLS segments, and only THEN starts piping MPEG-TS to FFmpeg; this reliably
+    //            takes 30-90s and was being killed by the old 60s limit.
+    //   all others: 60s — TikTok/RTSP URLs are already resolved before FFmpeg starts.
+    const startupTimeout = inputUrl === "__browser__" ? 90000 : sourceType === "youtube" ? 120000 : 60000;
     const watchdog = setTimeout(() => {
       if (!gotFrames) {
         sendLog(streamId, `Timeout: No frames encoded after ${startupTimeout / 1000}s — restarting...`);
