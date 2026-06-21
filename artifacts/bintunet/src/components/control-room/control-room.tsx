@@ -801,23 +801,52 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
           if (msg.type === "screen_auth_ok") {
             setScreenConnecting(false);
             setScreenActive(true);
-            // Auto-enable burn-in on stream
             update({ screenShareActive: true });
-            // 10 fps capture loop
-            screenTimerRef.current = setInterval(() => {
-              if (!video.videoWidth) return;
+
+            // Initialise canvas once at stream resolution (avoids expensive resize every frame)
+            const waitForDimensions = () => {
+              if (!video.videoWidth || !video.videoHeight) {
+                requestAnimationFrame(waitForDimensions);
+                return;
+              }
               canvas.width = video.videoWidth;
               canvas.height = video.videoHeight;
-              const ctx2d = canvas.getContext("2d");
-              if (!ctx2d) return;
-              ctx2d.drawImage(video, 0, 0);
-              canvas.toBlob((blob) => {
-                if (!blob || ws.readyState !== WebSocket.OPEN) return;
-                blob.arrayBuffer().then((ab) => ws.send(ab));
-                const url = URL.createObjectURL(blob);
-                setScreenPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return url; });
-              }, "image/jpeg", 0.75);
-            }, 100);
+              const ctx2d = canvas.getContext("2d", { willReadFrequently: false })!;
+
+              // rAF-based capture loop — syncs with display refresh, no setInterval drift
+              const TARGET_FPS = 20;
+              const FRAME_INTERVAL = 1000 / TARGET_FPS;
+              let lastFrameTime = 0;
+              let rafId = 0;
+              let encoding = false; // prevent overlapping toBlob calls
+
+              const captureFrame = (now: number) => {
+                rafId = requestAnimationFrame(captureFrame);
+                if (now - lastFrameTime < FRAME_INTERVAL) return; // throttle to 20 fps
+                if (encoding) return;                              // skip if previous frame still encoding
+                if (ws.readyState !== WebSocket.OPEN) return;
+                if ((ws as any).bufferedAmount > 256 * 1024) return; // skip if WS is backlogged
+
+                lastFrameTime = now;
+                encoding = true;
+                ctx2d.drawImage(video, 0, 0);
+                canvas.toBlob((blob) => {
+                  encoding = false;
+                  if (!blob || ws.readyState !== WebSocket.OPEN) return;
+                  blob.arrayBuffer().then((ab) => {
+                    if (ws.readyState === WebSocket.OPEN) ws.send(ab);
+                  });
+                  // Update local preview thumbnail
+                  const url = URL.createObjectURL(blob);
+                  setScreenPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return url; });
+                }, "image/jpeg", 0.82); // slightly higher quality for smoother appearance
+              };
+
+              rafId = requestAnimationFrame(captureFrame);
+              // Store cancel handle in the timer ref so stopScreenShare can cancel it
+              (screenTimerRef as any).current = { cancel: () => cancelAnimationFrame(rafId) };
+            };
+            waitForDimensions();
           }
         } catch {}
       };
@@ -830,7 +859,9 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
       ws.onclose = () => {
         setScreenActive(false);
         setScreenConnecting(false);
-        if (screenTimerRef.current) clearInterval(screenTimerRef.current);
+        const t = screenTimerRef.current as any;
+        if (t?.cancel) t.cancel(); else if (t) clearInterval(t);
+        screenTimerRef.current = null;
       };
 
       // Auto-stop when user ends share from browser UI
@@ -848,7 +879,9 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
   }, []);
 
   const stopScreenShare = useCallback(() => {
-    if (screenTimerRef.current) clearInterval(screenTimerRef.current);
+    const t = screenTimerRef.current as any;
+    if (t?.cancel) t.cancel(); else if (t) clearInterval(t);
+    screenTimerRef.current = null;
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
     screenStreamRef.current = null;
     screenWsRef.current?.close();

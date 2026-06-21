@@ -766,7 +766,9 @@ export async function registerBintunetRoutes(
 
   // Stream audio by piping yt-dlp stdout directly — avoids the 403 that occurs
   // when Node fetch() tries to use a session-tied CDN URL from a different session.
-  app.get("/api/music/proxy/:token", requireAuth, (req: Request, res: Response): void => {
+  // NOTE: no requireAuth here — the UUID token IS the credential. The audio element
+  // uses crossOrigin="anonymous" so it sends no cookies; requireAuth would always 401.
+  app.get("/api/music/proxy/:token", (req: Request, res: Response): void => {
     const entry = musicProxyTokens.get(String(req.params.token));
     if (!entry) {
       res.status(404).json({ error: "Track not found or session expired. Re-add the track." });
