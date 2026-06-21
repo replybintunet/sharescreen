@@ -5,7 +5,7 @@ import {
   ChevronDown, ChevronUp, Radio, ExternalLink, Play, Square, Image,
   Monitor, Smartphone, X, Bell, Mic, MicOff, Volume2, Bot, Send, Loader2,
   MonitorUp, MoveUpRight, Maximize2,
-  Music, SkipForward, SkipBack, Pause, ListMusic, Trash2, Plus, Upload,
+  Music, SkipForward, SkipBack, Pause, ListMusic, Trash2, Plus, Upload, RefreshCw,
   Radio as RadioIcon,
 } from "lucide-react";
 import { StatsPanel } from "./stats-panel";
@@ -895,7 +895,7 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
   }, []);
 
   // ── Music player ─────────────────────────────────────────────────────────
-  interface MusicTrack { id: string; title: string; url: string; isFile?: boolean; }
+  interface MusicTrack { id: string; title: string; url: string; isFile?: boolean; originalUrl?: string; }
 
   const [playlist, setPlaylist] = useState<MusicTrack[]>([]);
   const [currentIdx, setCurrentIdx] = useState<number | null>(null);
@@ -1116,13 +1116,14 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
     try {
       const res = await fetch("/api/music/resolve", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }),
       });
       const data = await res.json();
       if (!res.ok) { setMusicError(data.error ?? "Could not resolve URL"); return; }
       const title = musicAddTitle.trim() || data.title || "Track";
-      setPlaylist((prev) => [...prev, { id: crypto.randomUUID(), title, url: data.proxyUrl }]);
+      setPlaylist((prev) => [...prev, { id: crypto.randomUUID(), title, url: data.proxyUrl, originalUrl: url }]);
       setMusicAddUrl("");
       setMusicAddTitle("");
     } catch (e: any) {
@@ -1131,6 +1132,44 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
       setMusicResolving(false);
     }
   }, [musicAddUrl, musicAddTitle]);
+
+  const [refreshingTrackId, setRefreshingTrackId] = useState<string | null>(null);
+
+  const refreshTrack = useCallback(async (trackId: string) => {
+    setPlaylist((pl) => {
+      const track = pl.find((t) => t.id === trackId);
+      if (!track?.originalUrl) return pl;
+      setRefreshingTrackId(trackId);
+      setMusicError(null);
+      fetch("/api/music/resolve", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: track.originalUrl }),
+      }).then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) { setMusicError(data.error ?? "Could not refresh track"); return; }
+        setPlaylist((prev) => prev.map((t) => t.id === trackId ? { ...t, url: data.proxyUrl } : t));
+        // If this track was playing, restart it with new URL
+        setCurrentIdx((ci) => {
+          if (ci !== null) {
+            setPlaylist((prev) => {
+              const idx = prev.findIndex((t) => t.id === trackId);
+              if (idx === ci && musicAudioRef.current) {
+                musicAudioRef.current.src = data.proxyUrl;
+                musicAudioRef.current.play().catch(() => {});
+                setMusicPlaying(true);
+              }
+              return prev;
+            });
+          }
+          return ci;
+        });
+      }).catch((e: any) => setMusicError(`Refresh failed: ${e?.message}`))
+        .finally(() => setRefreshingTrackId(null));
+      return pl;
+    });
+  }, []);
 
   const removeTrack = useCallback((id: string) => {
     setPlaylist((prev) => {
@@ -2416,7 +2455,7 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
 
           {/* ── Music tab ────────────────────────────────────────────── */}
           {activeTab === "music" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
 
               {/* Hidden file input */}
               <input
@@ -2435,108 +2474,159 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
                 }}
               />
 
-              {/* Now Playing */}
-              {currentIdx !== null && playlist[currentIdx] && (
-                <div style={{
-                  borderRadius: 14, background: "linear-gradient(135deg, rgba(244,114,182,0.12) 0%, rgba(168,85,247,0.08) 100%)",
-                  border: "1px solid rgba(244,114,182,0.25)", padding: "14px 16px",
-                  display: "flex", flexDirection: "column", gap: 10,
-                }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <div style={{
-                      width: 36, height: 36, borderRadius: 10, flexShrink: 0,
-                      background: "rgba(244,114,182,0.15)", border: "1px solid rgba(244,114,182,0.3)",
-                      display: "flex", alignItems: "center", justifyContent: "center",
-                    }}>
-                      {musicPlaying
-                        ? <div style={{ display: "flex", gap: 2, alignItems: "flex-end" }}>
-                            {[1,1.5,0.8,1.2,0.9].map((h,i) => (
-                              <div key={i} style={{ width: 3, borderRadius: 2, background: "#f472b6", height: `${h * 12}px`, animation: `cr-pulse ${0.4 + i * 0.1}s ease-in-out infinite alternate` }} />
-                            ))}
+              {/* ── Now Playing ── */}
+              <div style={{
+                borderRadius: 16,
+                background: "linear-gradient(145deg, rgba(20,8,30,0.95) 0%, rgba(30,12,48,0.95) 100%)",
+                border: "1px solid rgba(244,114,182,0.2)",
+                padding: "16px",
+                display: "flex", flexDirection: "column", gap: 12,
+                boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
+              }}>
+                {/* Album art + track info */}
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <div style={{
+                    width: 52, height: 52, borderRadius: 12, flexShrink: 0,
+                    background: "linear-gradient(135deg, rgba(244,114,182,0.25) 0%, rgba(168,85,247,0.25) 100%)",
+                    border: "1px solid rgba(244,114,182,0.25)",
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    position: "relative", overflow: "hidden",
+                  }}>
+                    {musicPlaying ? (
+                      <div style={{ display: "flex", gap: 2.5, alignItems: "flex-end", paddingBottom: 2 }}>
+                        {[12, 20, 14, 22, 10, 18].map((h, i) => (
+                          <div key={i} style={{
+                            width: 3, borderRadius: 2, background: "#f472b6",
+                            height: `${h}px`,
+                            animation: `cr-pulse ${0.35 + i * 0.07}s ease-in-out infinite alternate`,
+                          }} />
+                        ))}
+                      </div>
+                    ) : (
+                      <Music size={22} color="rgba(244,114,182,0.7)" />
+                    )}
+                  </div>
+
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    {currentIdx !== null && playlist[currentIdx] ? (
+                      <>
+                        <div style={{ fontSize: 14, fontWeight: 800, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", letterSpacing: -0.3 }}>
+                          {playlist[currentIdx].title}
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
+                          <div style={{ fontSize: 10, color: "rgba(255,255,255,0.4)" }}>
+                            {playlist[currentIdx].isFile ? "📁 Local file" : "🎵 Stream"}
                           </div>
-                        : <Music size={16} color="#f472b6" />}
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {playlist[currentIdx].title}
+                          <span style={{ color: "rgba(255,255,255,0.15)", fontSize: 10 }}>·</span>
+                          <div style={{ fontSize: 10, color: "rgba(244,114,182,0.7)", fontWeight: 600 }}>
+                            {currentIdx + 1} / {playlist.length}
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{ fontSize: 13, color: "rgba(255,255,255,0.3)", fontStyle: "italic" }}>
+                        No track selected
                       </div>
-                      <div style={{ fontSize: 10, color: "rgba(255,255,255,0.35)", marginTop: 1 }}>
-                        {playlist[currentIdx].isFile ? "Local file" : "Stream URL"} · Track {currentIdx + 1}/{playlist.length}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Progress bar */}
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", fontVariantNumeric: "tabular-nums", width: 30, textAlign: "right" }}>
-                      {fmtTime(musicCurrentTime)}
-                    </span>
-                    <div
-                      style={{ flex: 1, height: 4, borderRadius: 2, background: "rgba(255,255,255,0.1)", cursor: "pointer", position: "relative" }}
-                      onClick={(e) => {
-                        const el = musicAudioRef.current;
-                        if (!el || !el.duration) return;
-                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                        const pct = (e.clientX - rect.left) / rect.width;
-                        el.currentTime = pct * el.duration;
-                      }}
-                    >
-                      <div style={{ position: "absolute", left: 0, top: 0, height: "100%", borderRadius: 2, background: "#f472b6", width: `${musicProgress * 100}%`, transition: "width 0.5s linear" }} />
-                    </div>
-                    <span style={{ fontSize: 10, color: "rgba(255,255,255,0.4)", fontVariantNumeric: "tabular-nums", width: 30 }}>
-                      {fmtTime(musicDuration)}
-                    </span>
-                  </div>
-
-                  {/* Controls */}
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
-                    <button
-                      onClick={() => { const idx = ((currentIdx ?? 0) - 1 + playlist.length) % playlist.length; playTrack(idx); }}
-                      style={{ background: "none", border: "none", color: "rgba(255,255,255,0.5)", cursor: "pointer", display: "flex", padding: 4 }}
-                    ><SkipBack size={18} /></button>
-
-                    <button
-                      onClick={() => musicPlaying ? pauseTrack() : resumeTrack()}
-                      style={{
-                        width: 40, height: 40, borderRadius: "50%", border: "none", cursor: "pointer",
-                        background: "rgba(244,114,182,0.85)", color: "#fff",
-                        display: "flex", alignItems: "center", justifyContent: "center",
-                        boxShadow: "0 2px 12px rgba(244,114,182,0.35)",
-                      }}
-                    >
-                      {musicPlaying ? <Pause size={18} /> : <Play size={18} />}
-                    </button>
-
-                    <button
-                      onClick={() => { const idx = ((currentIdx ?? 0) + 1) % playlist.length; playTrack(idx); }}
-                      style={{ background: "none", border: "none", color: "rgba(255,255,255,0.5)", cursor: "pointer", display: "flex", padding: 4 }}
-                    ><SkipForward size={18} /></button>
+                    )}
                   </div>
                 </div>
-              )}
 
-              {/* Volume */}
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-                  <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", textTransform: "uppercase", letterSpacing: "0.07em", display: "flex", alignItems: "center", gap: 5 }}>
-                    <Volume2 size={11} /> Volume
+                {/* Progress bar */}
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontSize: 10, color: "rgba(255,255,255,0.35)", fontVariantNumeric: "tabular-nums", width: 32, textAlign: "right", flexShrink: 0 }}>
+                    {fmtTime(musicCurrentTime)}
+                  </span>
+                  <div
+                    style={{ flex: 1, height: 5, borderRadius: 3, background: "rgba(255,255,255,0.08)", cursor: "pointer", position: "relative" }}
+                    onClick={(e) => {
+                      const el = musicAudioRef.current;
+                      if (!el || !el.duration) return;
+                      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                      const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                      el.currentTime = pct * el.duration;
+                    }}
+                  >
+                    <div style={{ position: "absolute", left: 0, top: 0, height: "100%", borderRadius: 3, background: "linear-gradient(90deg, #ec4899, #f472b6)", width: `${musicProgress * 100}%`, transition: "width 0.4s linear" }} />
+                    {musicProgress > 0 && (
+                      <div style={{
+                        position: "absolute", top: "50%", left: `${musicProgress * 100}%`,
+                        transform: "translate(-50%, -50%)",
+                        width: 11, height: 11, borderRadius: "50%", background: "#fff",
+                        boxShadow: "0 0 6px rgba(244,114,182,0.8)",
+                      }} />
+                    )}
                   </div>
-                  <span style={{ fontSize: 11, color: "#f472b6", fontWeight: 700 }}>{musicVolume}%</span>
+                  <span style={{ fontSize: 10, color: "rgba(255,255,255,0.35)", fontVariantNumeric: "tabular-nums", width: 32, flexShrink: 0 }}>
+                    {fmtTime(musicDuration)}
+                  </span>
                 </div>
-                <input
-                  type="range" min={0} max={100} step={1} value={musicVolume}
-                  onChange={(e) => setMusicVolume(Number(e.target.value))}
-                  style={{ width: "100%", accentColor: "#f472b6", cursor: "pointer" }}
-                />
+
+                {/* Controls */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 16 }}>
+                  <button
+                    onClick={() => { if (playlist.length === 0) return; const idx = ((currentIdx ?? 0) - 1 + playlist.length) % playlist.length; playTrack(idx); }}
+                    style={{ background: "none", border: "none", color: "rgba(255,255,255,0.45)", cursor: "pointer", display: "flex", padding: 6, borderRadius: 8, transition: "color 0.15s" }}
+                    onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = "#f9a8d4"; }}
+                    onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = "rgba(255,255,255,0.45)"; }}
+                  ><SkipBack size={20} /></button>
+
+                  <button
+                    onClick={() => {
+                      if (currentIdx === null && playlist.length > 0) { playTrack(0); return; }
+                      musicPlaying ? pauseTrack() : resumeTrack();
+                    }}
+                    style={{
+                      width: 48, height: 48, borderRadius: "50%", border: "none", cursor: "pointer",
+                      background: "linear-gradient(135deg, #ec4899 0%, #f472b6 100%)",
+                      color: "#fff", display: "flex", alignItems: "center", justifyContent: "center",
+                      boxShadow: "0 4px 20px rgba(236,72,153,0.5)",
+                      transition: "transform 0.15s, box-shadow 0.15s",
+                    }}
+                    onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.transform = "scale(1.06)"; }}
+                    onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.transform = "scale(1)"; }}
+                  >
+                    {musicPlaying ? <Pause size={20} /> : <Play size={20} />}
+                  </button>
+
+                  <button
+                    onClick={() => { if (playlist.length === 0) return; const idx = ((currentIdx ?? 0) + 1) % playlist.length; playTrack(idx); }}
+                    style={{ background: "none", border: "none", color: "rgba(255,255,255,0.45)", cursor: "pointer", display: "flex", padding: 6, borderRadius: 8, transition: "color 0.15s" }}
+                    onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = "#f9a8d4"; }}
+                    onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = "rgba(255,255,255,0.45)"; }}
+                  ><SkipForward size={20} /></button>
+                </div>
+
+                {/* Volume */}
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <Volume2 size={12} color="rgba(255,255,255,0.3)" />
+                  <input
+                    type="range" min={0} max={100} step={1} value={musicVolume}
+                    onChange={(e) => setMusicVolume(Number(e.target.value))}
+                    style={{ flex: 1, accentColor: "#f472b6", cursor: "pointer", height: 4 }}
+                  />
+                  <span style={{ fontSize: 11, color: "#f472b6", fontWeight: 700, width: 30, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{musicVolume}%</span>
+                </div>
               </div>
 
-              {/* Broadcast to stream toggle */}
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", borderRadius: 10, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
+              {/* ── Mix to broadcast ── */}
+              <div style={{
+                display: "flex", alignItems: "center", justifyContent: "space-between",
+                padding: "11px 14px", borderRadius: 12,
+                background: musicBroadcastActive ? "rgba(244,114,182,0.08)" : "rgba(255,255,255,0.03)",
+                border: `1px solid ${musicBroadcastActive ? "rgba(244,114,182,0.3)" : "rgba(255,255,255,0.07)"}`,
+                transition: "all 0.2s",
+              }}>
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: "#fff", display: "flex", alignItems: "center", gap: 6 }}>
-                    <RadioIcon size={13} color="#f472b6" /> Mix to broadcast
+                  <div style={{ fontSize: 12, fontWeight: 700, color: "#fff", display: "flex", alignItems: "center", gap: 6 }}>
+                    <RadioIcon size={13} color="#f472b6" />
+                    Mix to broadcast
+                    {musicBroadcastActive && (
+                      <span style={{ fontSize: 9, background: "#f472b6", color: "#fff", padding: "1px 6px", borderRadius: 99, fontWeight: 800, letterSpacing: 0.5 }}>LIVE</span>
+                    )}
                   </div>
-                  <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", marginTop: 2 }}>Send music audio into your RTMP stream</div>
+                  <div style={{ fontSize: 11, color: "rgba(255,255,255,0.35)", marginTop: 2 }}>
+                    {musicBroadcastActive ? "Music routing into your RTMP stream" : "Send music audio into your RTMP stream"}
+                  </div>
                 </div>
                 <button
                   onClick={() => {
@@ -2544,37 +2634,144 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
                     else { setMusicBroadcast(true); startMusicBroadcast().catch(() => {}); }
                   }}
                   style={{
-                    width: 42, height: 24, borderRadius: 12, cursor: "pointer", position: "relative",
+                    width: 44, height: 26, borderRadius: 13, cursor: "pointer", position: "relative",
                     background: musicBroadcastActive ? "#f472b6" : "rgba(255,255,255,0.1)",
-                    border: "none", transition: "all 0.2s ease",
+                    border: "none", transition: "all 0.2s ease", flexShrink: 0,
                   }}
                 >
                   <div style={{
                     position: "absolute", top: 3, left: musicBroadcastActive ? 21 : 3,
-                    width: 18, height: 18, borderRadius: "50%", background: "#fff",
-                    transition: "left 0.2s ease", boxShadow: "0 1px 4px rgba(0,0,0,0.3)",
+                    width: 20, height: 20, borderRadius: "50%", background: "#fff",
+                    transition: "left 0.2s ease", boxShadow: "0 1px 4px rgba(0,0,0,0.4)",
                   }} />
                 </button>
               </div>
 
-              {musicBroadcastActive && (
-                <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "5px 10px", borderRadius: 7, background: "rgba(244,114,182,0.1)", border: "1px solid rgba(244,114,182,0.2)" }}>
-                  <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#f472b6", animation: "cr-pulse 1s infinite" }} />
-                  <span style={{ fontSize: 11, color: "#f9a8d4", fontWeight: 600 }}>Music is being mixed into your live stream</span>
+              {/* ── Error display ── */}
+              {musicError && (
+                <div style={{
+                  padding: "10px 12px", borderRadius: 10,
+                  background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.22)",
+                  display: "flex", alignItems: "flex-start", gap: 8,
+                }}>
+                  <span style={{ fontSize: 14, flexShrink: 0, lineHeight: 1 }}>⚠️</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 11, color: "#fca5a5", lineHeight: 1.55 }}>{musicError}</div>
+                    {currentIdx !== null && playlist[currentIdx]?.originalUrl && (
+                      <button
+                        onClick={() => refreshTrack(playlist[currentIdx!].id)}
+                        disabled={refreshingTrackId !== null}
+                        style={{
+                          marginTop: 6, display: "inline-flex", alignItems: "center", gap: 4,
+                          fontSize: 10, fontWeight: 700, padding: "3px 10px", borderRadius: 6,
+                          background: "rgba(239,68,68,0.15)", border: "1px solid rgba(239,68,68,0.3)",
+                          color: "#fca5a5", cursor: "pointer",
+                        }}
+                      >
+                        <RefreshCw size={10} style={refreshingTrackId ? { animation: "cr-spin 1s linear infinite" } : {}} />
+                        {refreshingTrackId ? "Refreshing…" : "Refresh link"}
+                      </button>
+                    )}
+                  </div>
+                  <button onClick={() => setMusicError(null)} style={{ background: "none", border: "none", color: "rgba(252,165,165,0.5)", cursor: "pointer", padding: 2, flexShrink: 0, display: "flex" }}>
+                    <X size={13} />
+                  </button>
                 </div>
               )}
 
-              {/* Add track — URL */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", borderRadius: 10, background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)" }}>
-                <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", textTransform: "uppercase", letterSpacing: "0.07em", display: "flex", alignItems: "center", gap: 5 }}>
-                  <Plus size={11} /> Add Track
+              {/* ── Playlist ── */}
+              {playlist.length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  <div style={{ fontSize: 10, color: "rgba(255,255,255,0.35)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 2, display: "flex", alignItems: "center", gap: 5, padding: "0 2px" }}>
+                    <ListMusic size={10} /> Playlist · {playlist.length} track{playlist.length !== 1 ? "s" : ""}
+                  </div>
+                  {playlist.map((track, idx) => (
+                    <div
+                      key={track.id}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 9, padding: "9px 11px", borderRadius: 10,
+                        background: currentIdx === idx ? "linear-gradient(135deg, rgba(244,114,182,0.1) 0%, rgba(168,85,247,0.06) 100%)" : "rgba(255,255,255,0.025)",
+                        border: `1px solid ${currentIdx === idx ? "rgba(244,114,182,0.22)" : "rgba(255,255,255,0.05)"}`,
+                        cursor: "pointer", transition: "all 0.15s ease",
+                      }}
+                      onClick={() => playTrack(idx)}
+                    >
+                      {/* Index / playing indicator */}
+                      <div style={{
+                        width: 26, height: 26, borderRadius: 7, flexShrink: 0,
+                        background: currentIdx === idx ? "rgba(244,114,182,0.2)" : "rgba(255,255,255,0.05)",
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                      }}>
+                        {currentIdx === idx && musicPlaying
+                          ? <div style={{ display: "flex", gap: 1.5, alignItems: "flex-end" }}>
+                              {[8, 12, 7, 10].map((h, i) => (
+                                <div key={i} style={{ width: 2.5, borderRadius: 1.5, background: "#f472b6", height: `${h}px`, animation: `cr-pulse ${0.3 + i * 0.08}s ease-in-out infinite alternate` }} />
+                              ))}
+                            </div>
+                          : <span style={{ fontSize: 9, color: currentIdx === idx ? "#f9a8d4" : "rgba(255,255,255,0.3)", fontWeight: 700 }}>{idx + 1}</span>
+                        }
+                      </div>
+
+                      {/* Title + source */}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12, fontWeight: currentIdx === idx ? 700 : 500, color: currentIdx === idx ? "#fce7f3" : "rgba(255,255,255,0.75)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {track.title}
+                        </div>
+                        <div style={{ fontSize: 10, color: "rgba(255,255,255,0.25)", marginTop: 1 }}>
+                          {track.isFile ? "Local file" : track.originalUrl ? "YouTube / URL" : "Direct URL"}
+                        </div>
+                      </div>
+
+                      {/* Refresh (YouTube tracks only) */}
+                      {track.originalUrl && (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); refreshTrack(track.id); }}
+                          disabled={refreshingTrackId === track.id}
+                          title="Re-resolve link"
+                          style={{
+                            background: "none", border: "none", cursor: "pointer", display: "flex", padding: 4, borderRadius: 5, flexShrink: 0,
+                            color: refreshingTrackId === track.id ? "#f472b6" : "rgba(255,255,255,0.22)",
+                            transition: "color 0.15s",
+                          }}
+                          onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = "#f472b6"; }}
+                          onMouseLeave={(e) => { if (refreshingTrackId !== track.id) (e.currentTarget as HTMLElement).style.color = "rgba(255,255,255,0.22)"; }}
+                        >
+                          <RefreshCw size={12} style={refreshingTrackId === track.id ? { animation: "cr-spin 1s linear infinite" } : {}} />
+                        </button>
+                      )}
+
+                      {/* Delete */}
+                      <button
+                        onClick={(e) => { e.stopPropagation(); removeTrack(track.id); }}
+                        title="Remove"
+                        style={{ background: "none", border: "none", color: "rgba(255,255,255,0.18)", cursor: "pointer", display: "flex", padding: 4, borderRadius: 5, flexShrink: 0, transition: "color 0.15s" }}
+                        onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = "#f87171"; }}
+                        onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = "rgba(255,255,255,0.18)"; }}
+                      ><Trash2 size={12} /></button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {playlist.length === 0 && (
+                <div style={{ textAlign: "center", padding: "32px 16px", color: "rgba(255,255,255,0.18)", fontSize: 12 }}>
+                  <Music size={32} style={{ opacity: 0.18, margin: "0 auto 10px", display: "block" }} />
+                  <div style={{ fontWeight: 600 }}>No tracks yet</div>
+                  <div style={{ marginTop: 4, fontSize: 11, opacity: 0.7 }}>Paste a YouTube link below or upload an audio file</div>
+                </div>
+              )}
+
+              {/* ── Add track ── */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", borderRadius: 12, background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)" }}>
+                <div style={{ fontSize: 10, color: "rgba(255,255,255,0.35)", textTransform: "uppercase", letterSpacing: "0.08em", display: "flex", alignItems: "center", gap: 5 }}>
+                  <Plus size={10} /> Add Track
                 </div>
                 <input
                   type="text"
                   value={musicAddTitle}
                   onChange={(e) => setMusicAddTitle(e.target.value)}
-                  placeholder="Track title (optional)"
-                  style={{ padding: "7px 10px", borderRadius: 7, fontSize: 12, background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", color: "#fff", outline: "none" }}
+                  placeholder="Custom title (optional)"
+                  style={{ padding: "8px 11px", borderRadius: 8, fontSize: 12, background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.09)", color: "#fff", outline: "none" }}
                 />
                 <div style={{ display: "flex", gap: 6 }}>
                   <input
@@ -2582,79 +2779,32 @@ export function ControlRoom({ streams, streamStats, streamChat, streamProcStats 
                     value={musicAddUrl}
                     onChange={(e) => setMusicAddUrl(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") addMusicUrl(); }}
-                    placeholder="YouTube link or direct audio URL (.mp3, .wav…)"
-                    style={{ flex: 1, padding: "7px 10px", borderRadius: 7, fontSize: 12, background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", color: "#fff", outline: "none" }}
+                    placeholder="YouTube or direct audio URL (.mp3, .wav…)"
+                    style={{ flex: 1, padding: "8px 11px", borderRadius: 8, fontSize: 12, background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.09)", color: "#fff", outline: "none" }}
                   />
                   <button
                     onClick={() => addMusicUrl()}
                     disabled={!musicAddUrl.trim() || musicResolving}
-                    style={{ display: "flex", alignItems: "center", gap: 5, padding: "7px 14px", borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: "pointer", background: "rgba(244,114,182,0.18)", border: "1px solid rgba(244,114,182,0.3)", color: "#f9a8d4", opacity: (musicAddUrl.trim() && !musicResolving) ? 1 : 0.4, whiteSpace: "nowrap" }}
+                    style={{
+                      display: "flex", alignItems: "center", gap: 5, padding: "8px 14px", borderRadius: 8,
+                      fontSize: 12, fontWeight: 700, cursor: (!musicAddUrl.trim() || musicResolving) ? "not-allowed" : "pointer",
+                      background: "rgba(244,114,182,0.18)", border: "1px solid rgba(244,114,182,0.28)",
+                      color: "#f9a8d4", opacity: (musicAddUrl.trim() && !musicResolving) ? 1 : 0.4, whiteSpace: "nowrap",
+                    }}
                   >
                     {musicResolving ? <><Loader2 size={12} style={{ animation: "cr-spin 1s linear infinite" }} /> Resolving…</> : "Add"}
                   </button>
                 </div>
                 <button
                   onClick={() => musicFileInputRef.current?.click()}
-                  style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "7px 14px", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: "pointer", background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.55)" }}
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+                    padding: "8px 14px", borderRadius: 8, fontSize: 12, fontWeight: 600,
+                    cursor: "pointer", background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.09)", color: "rgba(255,255,255,0.5)",
+                  }}
                 >
                   <Upload size={13} /> Upload audio file
                 </button>
-              </div>
-
-              {musicError && (
-                <div style={{ padding: "7px 12px", borderRadius: 8, background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)", fontSize: 11, color: "#fca5a5" }}>
-                  {musicError}
-                </div>
-              )}
-
-              {/* Playlist */}
-              {playlist.length > 0 && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
-                  <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 6, display: "flex", alignItems: "center", gap: 5 }}>
-                    <ListMusic size={11} /> Playlist · {playlist.length} track{playlist.length !== 1 ? "s" : ""}
-                  </div>
-                  {playlist.map((track, idx) => (
-                    <div
-                      key={track.id}
-                      style={{
-                        display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 8,
-                        background: currentIdx === idx ? "rgba(244,114,182,0.08)" : "rgba(255,255,255,0.02)",
-                        border: `1px solid ${currentIdx === idx ? "rgba(244,114,182,0.2)" : "transparent"}`,
-                        marginBottom: 3, cursor: "pointer",
-                        transition: "all 0.15s ease",
-                      }}
-                      onClick={() => playTrack(idx)}
-                    >
-                      <div style={{ width: 24, height: 24, borderRadius: 6, background: currentIdx === idx ? "rgba(244,114,182,0.2)" : "rgba(255,255,255,0.05)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                        {currentIdx === idx && musicPlaying
-                          ? <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#f472b6", animation: "cr-pulse 0.8s infinite" }} />
-                          : <span style={{ fontSize: 9, color: "rgba(255,255,255,0.3)", fontWeight: 700 }}>{idx + 1}</span>
-                        }
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 12, fontWeight: currentIdx === idx ? 700 : 400, color: currentIdx === idx ? "#f9a8d4" : "rgba(255,255,255,0.7)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {track.title}
-                        </div>
-                        <div style={{ fontSize: 10, color: "rgba(255,255,255,0.25)", marginTop: 1 }}>{track.isFile ? "Local file" : "URL"}</div>
-                      </div>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); removeTrack(track.id); }}
-                        style={{ background: "none", border: "none", color: "rgba(255,255,255,0.2)", cursor: "pointer", display: "flex", padding: 4, borderRadius: 4, flexShrink: 0 }}
-                      ><Trash2 size={13} /></button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {playlist.length === 0 && (
-                <div style={{ textAlign: "center", padding: "28px 16px", color: "rgba(255,255,255,0.2)", fontSize: 12 }}>
-                  <Music size={28} style={{ opacity: 0.2, margin: "0 auto 8px" }} />
-                  <div>No tracks yet — add a URL or upload an audio file above</div>
-                </div>
-              )}
-
-              <div style={{ padding: "8px 12px", borderRadius: 8, background: "rgba(244,114,182,0.04)", border: "1px solid rgba(244,114,182,0.1)", fontSize: 11, color: "rgba(255,255,255,0.3)", lineHeight: 1.6 }}>
-                Plays music in your browser. Enable "Mix to broadcast" to route it into your live RTMP stream via the mic audio pipe. Use direct audio URLs (MP3, OGG, WAV) — streaming sites block CORS.
               </div>
             </div>
           )}

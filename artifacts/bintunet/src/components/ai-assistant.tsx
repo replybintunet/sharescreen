@@ -31,9 +31,11 @@ export interface AIAssistantProps {
 
 const QUICK_ACTIONS = [
   { label: "📡 Status", command: "status" },
-  { label: "📋 List streams", command: "list streams" },
   { label: "🟢 Start all", command: "start all streams" },
   { label: "⏸️ Break 5 min", command: "break in 5 minutes" },
+  { label: "⏹ Stop break", command: "stop break" },
+  { label: "📰 News on", command: "show news 🔴 LIVE NOW" },
+  { label: "🎙 Guest", command: "show guest Special Guest" },
   { label: "⚪ Stop all", command: "stop all streams" },
   { label: "❓ Help", command: "help" },
 ];
@@ -85,7 +87,7 @@ export function AIAssistant({ streams, onRefreshStreams }: AIAssistantProps) {
     {
       id: "welcome",
       role: "assistant",
-      content: `👋 I'm your BintuNet AI assistant — no external APIs, 100% connected to your dashboard.\n\nI can add streams, start/stop broadcasts, schedule breaks, update overlays, and more.\n\nTry a command or tap a quick action below.`,
+      content: `🎙 **BintuNet AI — Stream Control**\n\nFully connected to your dashboard. No external APIs.\n\n**I can:**\n• Start / stop / restart streams\n• Schedule breaks & countdowns\n• Control overlays (news, ads, guest tags, QR)\n• Show subscriber count, stats bar, chat burn-in\n\nTap a quick action or type a command.`,
       timestamp: new Date(),
     },
   ]);
@@ -184,40 +186,31 @@ export function AIAssistant({ streams, onRefreshStreams }: AIAssistantProps) {
 
     // ── HELP ────────────────────────────────────────────────────────────────
     if (/^help/.test(lower)) {
-      return `📋 **Available Commands**
+      return `📋 **Stream Control**
+• \`start stream [1 / all]\` — Go live
+• \`stop stream [1 / all]\` — End stream
+• \`restart stream 1\` — Restart FFmpeg
+• \`mute / unmute stream 1\`
+• \`add stream tiktok @user\` — New TikTok stream
+• \`add stream youtube [url]\` — New YouTube stream
+• \`delete stream 1\`
 
-**Stream Management**
-• \`add stream tiktok @username\` — Create TikTok source stream
-• \`add stream youtube [url]\` — Create YouTube source stream
-• \`add stream camera\` — Create camera/RTSP stream
-• \`start stream [1 / 2 / all]\` — Start stream(s)
-• \`stop stream [1 / 2 / all]\` — Stop stream(s)
-• \`restart stream [1 / 2]\` — Restart a stream
-• \`delete stream [1 / 2]\` — Remove a stream
-• \`mute stream [1 / 2]\` / \`unmute stream [1 / 2]\`
-
-**Stream Configuration**
-• \`set tiktok @username on stream N\`
-• \`set youtube key [key] on stream N\`
-• \`set facebook rtmp [url] on stream N\`
-• \`set quality [best / 720p / 480p] on stream N\`
-
-**Broadcast Overlays**
-• \`show news [text]\` — Start news ticker
-• \`hide news\` — Stop news ticker
-• \`show ad [text]\` — Show ad banner
-• \`hide ad\` — Hide ad banner
-• \`start break\` — Activate break overlay
-• \`stop break\` — Deactivate break overlay
+**Overlays**
+• \`show news [text]\` / \`hide news\`
+• \`show ad [text]\` / \`hide ad\`
+• \`show guest [Name] as [Title]\` / \`hide guest\`
+• \`show stats\` / \`hide stats\`
+• \`show subs\` / \`hide subs\`
+• \`show chat\` / \`hide chat\`
+• \`show qr [url]\` / \`hide qr\`
+• \`start break\` / \`stop break\`
 
 **Scheduling**
-• \`break in [N] minutes\` — Schedule break overlay
-• \`start stream [N] in [M] minutes\` — Delayed stream start
-• \`cancel scheduled\` — Cancel all pending timers
+• \`break in [N] minutes\`
+• \`start stream [N] in [M] minutes\`
+• \`cancel scheduled\`
 
-**Info**
-• \`status\` — Full status report
-• \`list streams\` — List all configured streams`;
+**Info** — \`status\` · \`list streams\``;
     }
 
     // ── STATUS ──────────────────────────────────────────────────────────────
@@ -518,8 +511,70 @@ export function AIAssistant({ streams, onRefreshStreams }: AIAssistantProps) {
       return `📢 Ad banner hidden.`;
     }
 
+    // ── SHOW / HIDE STATS ─────────────────────────────────────────────────────
+    if (/\bshow\s+stats\b|\bstats\s+on\b|\benable\s+stats\b/.test(lower)) {
+      await apiFetch("POST", "/api/broadcast", { statsActive: true });
+      return `📊 **Stats bar visible.**`;
+    }
+    if (/\bhide\s+stats\b|\bstats\s+off\b|\bdisable\s+stats\b/.test(lower)) {
+      await apiFetch("POST", "/api/broadcast", { statsActive: false });
+      return `📊 Stats bar hidden.`;
+    }
+
+    // ── SHOW / HIDE SUBSCRIBER COUNT ──────────────────────────────────────────
+    if (/\bshow\s+subs?\b|\bsubs?\s+on\b|\bsubscriber.+on\b/.test(lower)) {
+      const goalMatch = raw.match(/goal[:\s]+(\d+)/i);
+      const patch: any = { subsOverlayActive: true };
+      if (goalMatch) patch.subsGoal = parseInt(goalMatch[1]);
+      await apiFetch("POST", "/api/broadcast", patch);
+      return `👥 **Subscriber count overlay on.**${goalMatch ? `\nGoal set to ${goalMatch[1]}.` : ""}`;
+    }
+    if (/\bhide\s+subs?\b|\bsubs?\s+off\b|\bsubscriber.+off\b/.test(lower)) {
+      await apiFetch("POST", "/api/broadcast", { subsOverlayActive: false });
+      return `👥 Subscriber count overlay hidden.`;
+    }
+
+    // ── SHOW / HIDE CHAT BURN-IN ──────────────────────────────────────────────
+    if (/\bshow\s+chat\b|\bchat\s+on\b|\benable\s+chat\b/.test(lower)) {
+      const styleMatch = raw.match(/\b(bubble|float|sidebar|highlight|ticker)\b/i);
+      const patch: any = { chatBurnActive: true };
+      if (styleMatch) patch.chatBurnStyle = styleMatch[1].charAt(0).toUpperCase() + styleMatch[1].slice(1).toLowerCase();
+      await apiFetch("POST", "/api/broadcast", patch);
+      return `💬 **Chat burn-in on.**${styleMatch ? ` Style: ${patch.chatBurnStyle}.` : ""}`;
+    }
+    if (/\bhide\s+chat\b|\bchat\s+off\b|\bdisable\s+chat\b/.test(lower)) {
+      await apiFetch("POST", "/api/broadcast", { chatBurnActive: false });
+      return `💬 Chat burn-in hidden.`;
+    }
+
+    // ── SHOW / HIDE GUEST NAME TAG ────────────────────────────────────────────
+    if (/\bshow\s+guest\b|\bguest\s+on\b|\bdisplay\s+guest\b/.test(lower)) {
+      const asMatch = raw.match(/\bas\s+(.+)$/i);
+      const nameMatch = raw.match(/(?:guest|show)\s+(?:guest\s+)?([A-Z][^\s]+(?:\s+[A-Z][^\s]+)?)/i);
+      const name = nameMatch?.[1]?.replace(/\bas\b.*/i, "").trim() ?? "Special Guest";
+      const title = asMatch?.[1]?.trim() ?? "Guest";
+      await apiFetch("POST", "/api/broadcast", { guestNameActive: true, guestName: name, guestTitle: title });
+      return `🎙 **Guest tag on:**\n**${name}** — ${title}`;
+    }
+    if (/\bhide\s+guest\b|\bguest\s+off\b/.test(lower)) {
+      await apiFetch("POST", "/api/broadcast", { guestNameActive: false });
+      return `🎙 Guest tag hidden.`;
+    }
+
+    // ── SHOW / HIDE QR CODE ───────────────────────────────────────────────────
+    if (/\bshow\s+qr\b|\bqr\s+on\b|\benable\s+qr\b/.test(lower)) {
+      const urlMatch = raw.match(/https?:\/\/\S+/);
+      if (!urlMatch) return `Please include a URL.\n\nExample: \`show qr https://youtube.com/@yourchannel\``;
+      await apiFetch("POST", "/api/broadcast", { qrActive: true, qrUrl: urlMatch[0] });
+      return `📱 **QR code on:**\n${urlMatch[0]}`;
+    }
+    if (/\bhide\s+qr\b|\bqr\s+off\b/.test(lower)) {
+      await apiFetch("POST", "/api/broadcast", { qrActive: false });
+      return `📱 QR code hidden.`;
+    }
+
     // ── FALLBACK ─────────────────────────────────────────────────────────────
-    return `I didn't understand that command.\n\nCommon commands:\n• \`add stream tiktok @username\`\n• \`start stream 1\`\n• \`show news [text]\`\n• \`break in 5 minutes\`\n• \`status\`\n\nType \`help\` for the full list.`;
+    return `I didn't understand that.\n\n**Try:**\n• \`start stream 1\`\n• \`show news 🔴 BREAKING\`\n• \`show guest DJ Shiti as Special Guest\`\n• \`break in 5 minutes\`\n• \`status\`\n\nType \`help\` for all commands.`;
   };
 
   // ─── Send handler ─────────────────────────────────────────────────────────
